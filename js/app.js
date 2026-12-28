@@ -32,19 +32,21 @@ import {
   stopDictation
 } from './speech.js';
 import { createOralInterviewController } from './oralInterview.js';
+import { createEnglishTestController } from './englishTest.js';
 
 // ==================== App State ====================
 let appState = loadState();
 let banks = { '2025': null, '2008': null };
 let officialsData = null;
 
-let activeMode = 'cards'; // 'all' | 'cards' | 'mc' | 'type' | 'oral'
+let activeMode = 'cards'; // 'all' | 'cards' | 'mc' | 'type' | 'oral' | 'reading' | 'writing'
 let cardsSubView = 'deck'; // 'deck' | 'list'
 let hideAllAnswers = false;
 let filterCategory = 'all';
 let filterStatus = 'all';
 let filterSearch = '';
 let oralController = null;
+let englishController = null;
 
 // Flashcard Deck Runtime
 let deckOrder = [];
@@ -152,18 +154,33 @@ async function init() {
     onFocusAddress: focusAddressInput
   });
 
+  englishController = createEnglishTestController({
+    onRecordStat: (isCorrect, opts = {}) => {
+      if (opts.adjustCorrection) {
+        appState.stats.questionsCorrect += 1;
+        saveState(appState);
+      } else {
+        recordAnswerStat(appState, isCorrect);
+      }
+      renderProgressSummary();
+    }
+  });
+
   bindEvents();
   oralController.bindEvents();
+  englishController.bindEvents();
 
   try {
-    const [b2025, b2008, baseOfficials] = await Promise.all([
+    const [b2025, b2008, baseOfficials, englishData] = await Promise.all([
       fetch('./data/questions-2025.json').then((r) => r.json()),
       fetch('./data/questions-2008.json').then((r) => r.json()),
-      fetch('./data/officials.json').then((r) => r.json())
+      fetch('./data/officials.json').then((r) => r.json()),
+      fetch('./data/english-test.json').then((r) => r.json())
     ]);
     banks['2025'] = b2025;
     banks['2008'] = b2008;
     officialsData = baseOfficials;
+    englishController.setData(englishData);
 
     populateManualStateSelect();
     renderAll();
@@ -429,6 +446,9 @@ function setActiveMode(mode) {
   if (activeMode === 'oral' && mode !== 'oral') {
     oralController?.stopSession(true);
   }
+  if ((activeMode === 'reading' || activeMode === 'writing') && mode !== activeMode) {
+    englishController?.stopAll();
+  }
   activeMode = mode;
 
   document.querySelectorAll('.mode-tab').forEach((btn) => {
@@ -442,9 +462,12 @@ function setActiveMode(mode) {
   $('panel-mc').classList.toggle('hidden', mode !== 'mc');
   $('panel-type').classList.toggle('hidden', mode !== 'type');
   $('panel-oral').classList.toggle('hidden', mode !== 'oral');
+  $('panel-reading').classList.toggle('hidden', mode !== 'reading');
+  $('panel-writing').classList.toggle('hidden', mode !== 'writing');
 
-  // Show filters bar for All Questions, Card Notes, Multiple Choice, Type Answer; hide in Oral Interview
-  $('filters-bar').classList.toggle('hidden', mode === 'oral');
+  // Show filters bar only for civics browsing/drilling modes
+  const hideFilters = mode === 'oral' || mode === 'reading' || mode === 'writing';
+  $('filters-bar').classList.toggle('hidden', hideFilters);
   $('search-wrap').classList.toggle('hidden', mode !== 'cards' && mode !== 'all');
 
   if (mode === 'all') renderAllQuestionsMode();

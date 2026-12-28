@@ -2005,6 +2005,143 @@ kbd {
   flex: 1;
 }
 
+/* ==================== Modes 5 & 6: English Reading & Writing ==================== */
+.tablet-display, .dictation-stage {
+  background: var(--surface-subtle);
+  border: 2px solid var(--border-strong);
+  border-radius: 18px;
+  padding: 28px 24px;
+  text-align: center;
+  margin-bottom: 16px;
+}
+
+.tablet-eyebrow {
+  font-size: 0.75rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+  color: var(--text-muted);
+  margin-bottom: 12px;
+}
+
+.tablet-sentence {
+  font-family: var(--font-serif);
+  font-size: 1.85rem;
+  font-weight: 700;
+  line-height: 1.4;
+  color: var(--text);
+}
+
+.read-word {
+  display: inline-block;
+  padding: 2px 5px;
+  border-radius: 6px;
+  transition: background 0.2s ease, color 0.2s ease;
+}
+
+.read-word.word-ok {
+  background: var(--green-soft);
+  color: var(--green);
+}
+
+.read-word.word-warn {
+  background: var(--amber-soft);
+  color: var(--amber);
+}
+
+.writing-diff-box {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 12px 14px;
+  font-size: 1.05rem;
+  line-height: 1.6;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.diff-ok {
+  color: var(--green);
+  font-weight: 700;
+}
+
+.diff-miss {
+  background: var(--crimson-soft);
+  color: var(--crimson);
+  padding: 1px 6px;
+  border-radius: 6px;
+}
+
+.diff-miss del {
+  opacity: 0.75;
+}
+
+.diff-extra {
+  background: var(--amber-soft);
+  color: var(--amber);
+  padding: 1px 6px;
+  border-radius: 6px;
+  text-decoration: line-through;
+}
+
+.vocab-details {
+  margin-top: 22px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-subtle);
+  padding: 12px 16px;
+}
+
+.vocab-details summary {
+  font-weight: 700;
+  font-size: 0.92rem;
+  cursor: pointer;
+  color: var(--navy);
+  user-select: none;
+}
+
+.vocab-grid {
+  margin-top: 14px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 14px;
+}
+
+.vocab-group-title {
+  margin: 0 0 8px;
+  font-size: 0.76rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
+}
+
+.vocab-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.vocab-chip {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 0.8rem;
+  font-weight: 600;
+  padding: 4px 9px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.vocab-chip:hover {
+  border-color: var(--navy);
+  background: var(--navy-soft);
+  color: var(--navy);
+}
+
 @media (max-width: 680px) {
   .study-row {
     grid-template-columns: 1fr;

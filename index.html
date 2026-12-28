@@ -153,6 +153,14 @@
             <span class="tab-icon">🎙️</span>
             <span>Oral Interview</span>
           </button>
+          <button class="mode-tab" role="tab" aria-selected="false" data-mode="reading" id="tab-reading">
+            <span class="tab-icon">🗣️</span>
+            <span>Reading</span>
+          </button>
+          <button class="mode-tab" role="tab" aria-selected="false" data-mode="writing" id="tab-writing">
+            <span class="tab-icon">✍️</span>
+            <span>Writing</span>
+          </button>
         </nav>
 
         <div class="progress-summary" id="progress-summary">
@@ -619,6 +627,168 @@
 
         <!-- Oral Interview Summary -->
         <div id="oral-summary" class="quiz-summary-card hidden"></div>
+      </section>
+
+      <!-- ==================== MODE 5: ENGLISH READING TEST ==================== -->
+      <section id="panel-reading" class="mode-panel hidden" role="tabpanel">
+        <!-- Setup -->
+        <div id="reading-setup" class="quiz-setup-card">
+          <div class="setup-header">
+            <div class="option-badge badge-navy" style="margin-bottom:8px">Official USCIS English Reading Test</div>
+            <h3>Read Aloud Tablet Practice</h3>
+            <p>During the naturalization interview, a USCIS officer shows up to <strong>3 short sentences</strong> on a digital tablet. You pass as soon as you read <strong>1 sentence</strong> aloud clearly.</p>
+          </div>
+
+          <div class="setup-mode-grid">
+            <div class="setup-option-card">
+              <div class="option-badge badge-crimson">Realistic Exam</div>
+              <h4>Official 3-Sentence Reading Test</h4>
+              <p>Up to 3 random USCIS-style reading sentences. Stops immediately as soon as you read 1 sentence accurately.</p>
+              <button type="button" class="btn btn-primary btn-full" id="btn-start-reading-exam">Start Official Reading Test</button>
+            </div>
+            <div class="setup-option-card">
+              <div class="option-badge badge-navy">Full Drill</div>
+              <h4>Practice All 40 Reading Sentences</h4>
+              <p>Step through all official-vocabulary sentences at your own pace with microphone checking and audio examples.</p>
+              <button type="button" class="btn btn-secondary btn-full" id="btn-start-reading-practice">Practice All Sentences</button>
+            </div>
+          </div>
+
+          <details class="vocab-details">
+            <summary>📚 Official USCIS Reading Vocabulary List (Click any word to hear it)</summary>
+            <div id="reading-vocab-grid" class="vocab-grid"></div>
+          </details>
+        </div>
+
+        <!-- Active Reading Tablet -->
+        <div id="reading-active" class="quiz-active-card hidden">
+          <div class="quiz-top-meta">
+            <div>
+              <span class="quiz-badge" id="reading-mode-badge">Official Reading Exam</span>
+              <span class="quiz-progress-text" id="reading-progress-text">Sentence 1 of 3</span>
+            </div>
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-quit-reading">Exit</button>
+          </div>
+
+          <div class="quiz-progress-track">
+            <div class="quiz-progress-fill" id="reading-progress-fill"></div>
+          </div>
+
+          <div id="reading-browser-note" class="info-banner banner-gold hidden" style="margin-bottom:14px">
+            <span>ℹ️ Microphone speech recognition isn’t supported in this browser. Read the sentence aloud, listen to the example pronunciation, and use <strong>I Read It Clearly</strong> to score yourself (or open in Chrome/Edge/Safari for live mic scoring).</span>
+          </div>
+
+          <div class="tablet-display">
+            <div class="tablet-eyebrow">USCIS Interview Tablet — Read This Sentence Aloud</div>
+            <div class="tablet-sentence" id="reading-tablet-sentence"></div>
+          </div>
+
+          <div class="oral-transcript-box" id="reading-transcript-box"></div>
+
+          <div class="oral-voice-buttons" style="margin-top:12px">
+            <button type="button" class="btn btn-primary btn-mic-main" id="btn-read-mic">🎙️ Read Aloud</button>
+            <button type="button" class="btn btn-secondary" id="btn-read-listen-example">🔊 Hear Example</button>
+            <button type="button" class="btn btn-ghost" id="btn-read-self-pass">✓ I Read It Clearly</button>
+          </div>
+
+          <div id="reading-feedback-box" class="quiz-feedback-box hidden">
+            <div class="feedback-title" id="reading-feedback-title"></div>
+            <p class="feedback-message" id="reading-feedback-msg"></p>
+            <div class="feedback-actions">
+              <button type="button" class="btn btn-secondary hidden" id="btn-reading-override">✓ Count as Passed (Mic Misheard)</button>
+              <button type="button" class="btn btn-primary" id="btn-reading-next">Next Sentence →</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Reading Summary -->
+        <div id="reading-summary" class="quiz-summary-card hidden"></div>
+      </section>
+
+      <!-- ==================== MODE 6: ENGLISH WRITING TEST ==================== -->
+      <section id="panel-writing" class="mode-panel hidden" role="tabpanel">
+        <!-- Setup -->
+        <div id="writing-setup" class="quiz-setup-card">
+          <div class="setup-header">
+            <div class="option-badge badge-navy" style="margin-bottom:8px">Official USCIS English Writing Test</div>
+            <h3>Dictation &amp; Spelling Practice</h3>
+            <p>During the naturalization interview, the USCIS officer dictates up to <strong>3 short sentences</strong> aloud and you write what you hear. You pass as soon as you write <strong>1 sentence</strong> correctly.</p>
+          </div>
+
+          <div class="setup-mode-grid">
+            <div class="setup-option-card">
+              <div class="option-badge badge-crimson">Realistic Exam</div>
+              <h4>Official 3-Sentence Writing Test</h4>
+              <p>Officer dictates up to 3 sentences from official USCIS writing vocabulary. Stops immediately when you pass 1 sentence.</p>
+              <button type="button" class="btn btn-primary btn-full" id="btn-start-writing-exam">Start Official Writing Test</button>
+            </div>
+            <div class="setup-option-card">
+              <div class="option-badge badge-navy">Full Drill</div>
+              <h4>Practice All 36 Writing Sentences</h4>
+              <p>Practice hearing and spelling every official USCIS writing vocabulary word with instant word-by-word diff checking.</p>
+              <button type="button" class="btn btn-secondary btn-full" id="btn-start-writing-practice">Practice All Sentences</button>
+            </div>
+          </div>
+
+          <details class="vocab-details">
+            <summary>📚 Official USCIS Writing Vocabulary List (Click any word to hear it)</summary>
+            <div id="writing-vocab-grid" class="vocab-grid"></div>
+          </details>
+        </div>
+
+        <!-- Active Writing Dictation -->
+        <div id="writing-active" class="quiz-active-card hidden">
+          <div class="quiz-top-meta">
+            <div>
+              <span class="quiz-badge" id="writing-mode-badge">Official Writing Exam</span>
+              <span class="quiz-progress-text" id="writing-progress-text">Sentence 1 of 3</span>
+            </div>
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-quit-writing">Exit</button>
+          </div>
+
+          <div class="quiz-progress-track">
+            <div class="quiz-progress-fill" id="writing-progress-fill"></div>
+          </div>
+
+          <div class="dictation-stage">
+            <div class="tablet-eyebrow">Listen to the USCIS Officer &amp; Write the Sentence Below</div>
+            <div class="oral-voice-buttons" style="justify-content:center;margin-top:10px">
+              <button type="button" class="btn btn-primary" id="btn-writing-play">🔊 Hear Sentence</button>
+              <button type="button" class="btn btn-secondary" id="btn-writing-play-slow">🐢 Slower (0.72x)</button>
+            </div>
+          </div>
+
+          <form id="writing-form" class="type-answer-form" novalidate style="margin-top:16px">
+            <input
+              type="text"
+              id="writing-input"
+              class="type-answer-input"
+              placeholder="Write the exact sentence you hear..."
+              autocomplete="off"
+              autocorrect="off"
+              spellcheck="false"
+            />
+            <div class="type-submit-row">
+              <button type="submit" class="btn btn-primary" id="btn-writing-check">Check Writing</button>
+              <button type="button" class="btn btn-ghost" id="btn-writing-reveal">Reveal Sentence</button>
+            </div>
+          </form>
+
+          <div id="writing-feedback-box" class="quiz-feedback-box hidden">
+            <div class="feedback-title" id="writing-feedback-title"></div>
+            <p class="feedback-message" id="writing-feedback-msg"></p>
+            <div class="writing-diff-box" id="writing-diff-display"></div>
+            <div class="feedback-official" style="margin-top:10px">
+              <strong>Official dictated sentence:</strong> <span id="writing-official-sentence"></span>
+            </div>
+            <div class="feedback-actions">
+              <button type="button" class="btn btn-primary" id="btn-writing-next">Next Sentence →</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Writing Summary -->
+        <div id="writing-summary" class="quiz-summary-card hidden"></div>
       </section>
     </main>
 

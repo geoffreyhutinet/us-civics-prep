@@ -12,12 +12,14 @@ A free, zero-API-key, open-source web app to help naturalization applicants prep
   - Uses the free **U.S. Census Bureau Geocoder API** (with OpenStreetMap Nominatim fallback) directly in the browser — **no API keys, no backend, no account required**.
   - Automatically populates your **State Capital**, **State Governor**, **U.S. Senators**, and **U.S. Representative** (plus DC/territory rules!) across all study modes.
   - Live-syncs current members of Congress from [`unitedstates/congress-legislators`](https://github.com/unitedstates/congress-legislators) with an offline bundled snapshot fallback and manual override support.
-- **Five Study Modes**
+- **Seven Study & Exam Modes**
   1. **All Questions (Study Guide)**: Every official question grouped by USCIS section with instant search, section jump pills, Hide/Show Answers self-testing, audio playback, and a clean print view.
   2. **Card Notes**: Interactive 3D flashcards (with audio read-aloud, keyboard shortcuts, shuffle, mastery/review/bookmark tracking) plus an All Notes grid view.
   3. **Multiple Choice**: Custom filtered quizzes plus an **Official USCIS Simulation** with authentic early-stop pass/fail logic and clean, parenthesis-free distractors.
   4. **Type Your Answer**: Active recall practice with optional voice dictation, smart USCIS answer grading (synonyms, optional parentheticals, number words, multi-answer verification, typo tolerance), hints, and self-check override.
   5. **Oral Interview (Voice Replica)**: Realistic two-way voice simulation of the USCIS naturalization interview — the officer speaks questions aloud, listens to your spoken answers via microphone, supports saying "repeat", offers a Listen-Only mode, and applies official pass/fail thresholds.
+  6. **English Reading Test**: Official USCIS 1-of-3 tablet reading simulator and 40-sentence drill with live microphone word-by-word checking, example audio, and the clickable official USCIS Reading Vocabulary list.
+  7. **English Writing Test**: Official USCIS 1-of-3 dictation exam and 36-sentence drill with natural & slow officer dictation, authentic USCIS writing grading & word-by-word diff, and the clickable official USCIS Writing Vocabulary list.
 
 ## Privacy
 
