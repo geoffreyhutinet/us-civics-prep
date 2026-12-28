@@ -160,6 +160,19 @@ function renderHeaderControls() {
   $('btn-version-2025').classList.toggle('active', appState.testVersion === '2025');
   $('btn-version-2008').classList.toggle('active', appState.testVersion === '2008');
   $('btn-toggle-6520').setAttribute('aria-pressed', String(appState.only6520));
+  $('banner-6520').classList.toggle('hidden', !appState.only6520);
+}
+
+function focusAddressInput() {
+  renderLocationPanel(true);
+  const card = $('location-card');
+  card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  card.classList.remove('attention-pulse');
+  void card.offsetWidth;
+  card.classList.add('attention-pulse');
+  setTimeout(() => {
+    $('address-input').focus();
+  }, 260);
 }
 
 function renderProgressSummary() {
@@ -361,6 +374,8 @@ async function handleAddressLookup(addressStr) {
     populateManualStateSelect();
     renderLocationPanel(false);
     renderCardsMode();
+    renderMcSetupDescriptions();
+    renderTypeSetupDescriptions();
     if (mcSession) renderMcQuestion();
     if (typeSession) renderTypeQuestion();
   } catch (err) {
@@ -450,46 +465,62 @@ function renderFlashcard() {
   const badges = [];
   if (q.is6520) badges.push('<span class="badge badge-star">★ 65/20</span>');
   if (q.isPersonalized) badges.push('<span class="badge badge-personal">📍 Personalized</span>');
-  if (q.needsAddress) badges.push('<span class="badge badge-warn">📍 Enter Address Above</span>');
+  if (q.needsAddress) badges.push('<span class="badge badge-warn">🔒 Address Required</span>');
   if (prog.mastered.includes(q.id)) badges.push('<span class="badge badge-mastered">✓ Mastered</span>');
   if (prog.review.includes(q.id)) badges.push('<span class="badge badge-review">Needs Review</span>');
   $('card-badges').innerHTML = badges.join('');
 
   $('fc-qnum').textContent = `Question #${q.id}`;
-  $('fc-qnum-back').textContent = `Question #${q.id} — Official USCIS Answer`;
+  $('fc-qnum-back').textContent = q.needsAddress
+    ? `Question #${q.id} — Address Required`
+    : `Question #${q.id} — Official USCIS Answer`;
   $('fc-category').textContent = `${q.category} · ${q.subcategory}`;
   $('fc-question').textContent = q.question;
   $('fc-question-back').textContent = q.question;
 
   const reqEl = $('fc-requirement');
   reqEl.classList.remove('hidden');
-  reqEl.textContent =
-    q.requiredCount > 1
+  reqEl.textContent = q.needsAddress
+    ? '🔒 Enter your U.S. address above to unlock this answer'
+    : q.requiredCount > 1
       ? `Provide ${q.requiredCount} answers`
       : q.displayAnswers.length > 1
         ? `Give any 1 of ${q.displayAnswers.length} official answers`
         : '1 official answer';
 
   const ansList = $('fc-answers-list');
-  ansList.className = `official-answers-list${q.displayAnswers.length >= 10 ? ' compact' : ''}`;
-  ansList.innerHTML = q.displayAnswers.map((a) => `<li>${escapeHtml(a)}</li>`).join('');
-
+  const lockedBox = $('fc-locked-box');
   const noteBox = $('fc-note-box');
-  if (q.note) {
-    noteBox.textContent = q.note;
-    noteBox.classList.remove('hidden');
-  } else {
+
+  if (q.needsAddress) {
+    ansList.innerHTML = '';
+    ansList.classList.add('hidden');
+    lockedBox.classList.remove('hidden');
     noteBox.classList.add('hidden');
+  } else {
+    lockedBox.classList.add('hidden');
+    ansList.classList.remove('hidden');
+    ansList.className = `official-answers-list${q.displayAnswers.length >= 10 ? ' compact' : ''}`;
+    ansList.innerHTML = q.displayAnswers.map((a) => `<li>${escapeHtml(a)}</li>`).join('');
+
+    if (q.note) {
+      noteBox.textContent = q.note;
+      noteBox.classList.remove('hidden');
+    } else {
+      noteBox.classList.add('hidden');
+    }
   }
 
-  // Bookmark & status button active states
+  // Bookmark & status button active states (lock mastery controls when address is missing)
   const isBm = prog.bookmarked.includes(q.id);
   const bmBtn = $('fc-bookmark-btn');
   bmBtn.textContent = isBm ? '★' : '☆';
   bmBtn.classList.toggle('bookmarked', isBm);
 
-  $('btn-mark-mastered').classList.toggle('active', prog.mastered.includes(q.id));
-  $('btn-mark-review').classList.toggle('active', prog.review.includes(q.id));
+  $('btn-mark-mastered').disabled = !!q.needsAddress;
+  $('btn-mark-review').disabled = !!q.needsAddress;
+  $('btn-mark-mastered').classList.toggle('active', !q.needsAddress && prog.mastered.includes(q.id));
+  $('btn-mark-review').classList.toggle('active', !q.needsAddress && prog.review.includes(q.id));
 
   $('btn-prev-card').disabled = deckIndex === 0;
   $('btn-next-card').disabled = deckIndex === deckOrder.length - 1;
@@ -520,19 +551,27 @@ function renderAllNotesList(questions) {
           <div style="display:flex;gap:4px;align-items:center">
             ${q.is6520 ? '<span class="badge badge-star">★</span>' : ''}
             ${q.isPersonalized ? '<span class="badge badge-personal">📍</span>' : ''}
-            ${isMastered ? '<span class="badge badge-mastered">✓</span>' : ''}
-            ${isReview ? '<span class="badge badge-review">Review</span>' : ''}
+            ${q.needsAddress ? '<span class="badge badge-warn">🔒 Address</span>' : ''}
+            ${!q.needsAddress && isMastered ? '<span class="badge badge-mastered">✓</span>' : ''}
+            ${!q.needsAddress && isReview ? '<span class="badge badge-review">Review</span>' : ''}
           </div>
         </div>
         <h4 class="note-card-q">${escapeHtml(q.question)}</h4>
-        <ul class="note-card-answers">
-          ${q.displayAnswers.map((a) => `<li>${escapeHtml(a)}</li>`).join('')}
-        </ul>
+        ${
+          q.needsAddress
+            ? `<div class="note-locked-inline">
+                 <span>🔒 Enter your U.S. address above to unlock your personalized answer.</span>
+                 <button type="button" class="btn btn-primary btn-sm js-focus-address">📍 Enter Address</button>
+               </div>`
+            : `<ul class="note-card-answers">
+                 ${q.displayAnswers.map((a) => `<li>${escapeHtml(a)}</li>`).join('')}
+               </ul>`
+        }
         <div class="note-card-footer">
           <button type="button" class="btn btn-ghost btn-sm note-speak-btn" data-id="${q.id}">🔊 Listen</button>
           <div style="display:flex;gap:6px">
             <button type="button" class="btn btn-ghost btn-sm note-bm-btn" data-id="${q.id}">${isBm ? '★ Saved' : '☆ Save'}</button>
-            <button type="button" class="btn btn-secondary btn-sm note-master-btn" data-id="${q.id}">${isMastered ? '✓ Mastered' : 'Mark Mastered'}</button>
+            <button type="button" class="btn btn-secondary btn-sm note-master-btn" data-id="${q.id}" ${q.needsAddress ? 'disabled title="Enter your address first"' : ''}>${isMastered ? '✓ Mastered' : 'Mark Mastered'}</button>
           </div>
         </div>
       </article>`;
@@ -579,22 +618,41 @@ function renderMcSetupDescriptions() {
   const bank = getCurrentBank();
   if (!bank) return;
   const fmt = getSimFormat();
+  const hasLoc = Boolean(appState.location?.stateCode);
   $('mc-version-desc').textContent = `${bank.title} — ${bank.appliesTo}.`;
-  $('mc-sim-desc').textContent = `Up to ${fmt.totalQuestions} random official questions${appState.only6520 ? ' (65/20 starred pool)' : ''}. Stops early once you reach ${fmt.passingScore} correct (PASS) or ${fmt.maxWrong} incorrect.`;
+  $('mc-address-banner').classList.toggle('hidden', hasLoc);
+  $('mc-sim-desc').textContent = hasLoc
+    ? `Up to ${fmt.totalQuestions} random official questions${appState.only6520 ? ' (65/20 starred pool)' : ''}. Stops early once you reach ${fmt.passingScore} correct (PASS) or ${fmt.maxWrong} incorrect.`
+    : `Includes your state & local official questions — enter your U.S. address above to unlock the Official USCIS Simulation.`;
+  $('btn-start-mc-sim').textContent = hasLoc
+    ? 'Start Official Simulation'
+    : '🔒 Enter Address to Unlock Simulation';
 }
 
 function startMcQuiz(isSim, countChoice) {
-  const bank = getCurrentBank();
   const fmt = getSimFormat();
+  const hasLoc = Boolean(appState.location?.stateCode);
   let pool;
 
   if (isSim) {
-    pool = getAllResolvedQuestions().filter((q) => !appState.only6520 || q.is6520);
+    if (!hasLoc) {
+      focusAddressInput();
+      return;
+    }
+    pool = getAllResolvedQuestions().filter((q) => (!appState.only6520 || q.is6520) && !q.needsAddress);
     pool = shuffleArray(pool).slice(0, fmt.totalQuestions);
   } else {
-    pool = shuffleArray(getFilteredQuestions());
+    if (!hasLoc && filterCategory === 'local_officials') {
+      focusAddressInput();
+      return;
+    }
+    pool = shuffleArray(getFilteredQuestions().filter((q) => !q.needsAddress));
     if (pool.length === 0) {
-      alert('No questions match your current filters. Adjust your filters first.');
+      if (!hasLoc) {
+        focusAddressInput();
+      } else {
+        alert('No questions match your current filters. Adjust your filters first.');
+      }
       return;
     }
     if (countChoice !== 'all') {
@@ -742,20 +800,40 @@ function renderTypeSetupDescriptions() {
   const bank = getCurrentBank();
   if (!bank) return;
   const fmt = getSimFormat();
-  $('type-sim-desc').textContent = `Up to ${fmt.totalQuestions} random official questions${appState.only6520 ? ' (65/20 starred pool)' : ''}. Stops early at ${fmt.passingScore} correct (PASS) or ${fmt.maxWrong} incorrect.`;
+  const hasLoc = Boolean(appState.location?.stateCode);
+  $('type-address-banner').classList.toggle('hidden', hasLoc);
+  $('type-sim-desc').textContent = hasLoc
+    ? `Up to ${fmt.totalQuestions} random official questions${appState.only6520 ? ' (65/20 starred pool)' : ''}. Stops early at ${fmt.passingScore} correct (PASS) or ${fmt.maxWrong} incorrect.`
+    : `Includes your state & local official questions — enter your U.S. address above to unlock the Official Oral/Typed Simulation.`;
+  $('btn-start-type-sim').textContent = hasLoc
+    ? 'Start Oral/Typed Simulation'
+    : '🔒 Enter Address to Unlock Simulation';
 }
 
 function startTypeQuiz(isSim, countChoice) {
   const fmt = getSimFormat();
+  const hasLoc = Boolean(appState.location?.stateCode);
   let pool;
 
   if (isSim) {
-    pool = getAllResolvedQuestions().filter((q) => !appState.only6520 || q.is6520);
+    if (!hasLoc) {
+      focusAddressInput();
+      return;
+    }
+    pool = getAllResolvedQuestions().filter((q) => (!appState.only6520 || q.is6520) && !q.needsAddress);
     pool = shuffleArray(pool).slice(0, fmt.totalQuestions);
   } else {
-    pool = shuffleArray(getFilteredQuestions());
+    if (!hasLoc && filterCategory === 'local_officials') {
+      focusAddressInput();
+      return;
+    }
+    pool = shuffleArray(getFilteredQuestions().filter((q) => !q.needsAddress));
     if (pool.length === 0) {
-      alert('No questions match your current filters. Adjust your filters first.');
+      if (!hasLoc) {
+        focusAddressInput();
+      } else {
+        alert('No questions match your current filters. Adjust your filters first.');
+      }
       return;
     }
     if (countChoice !== 'all') {
@@ -1092,6 +1170,21 @@ function bindEvents() {
     renderAll();
   });
 
+  $('btn-disable-6520').addEventListener('click', () => {
+    appState.only6520 = false;
+    saveState(appState);
+    renderAll();
+  });
+
+  // Delegated "Enter Address" focus buttons across locked cards & setup banners
+  document.addEventListener('click', (e) => {
+    const focusBtn = e.target.closest('.js-focus-address');
+    if (focusBtn) {
+      e.stopPropagation();
+      focusAddressInput();
+    }
+  });
+
   // Theme toggle
   $('btn-theme').addEventListener('click', () => {
     appState.theme = appState.theme === 'dark' ? 'light' : 'dark';
@@ -1149,6 +1242,8 @@ function bindEvents() {
     showAddressFeedback('', 'info');
     renderLocationPanel(false);
     renderCardsMode();
+    renderMcSetupDescriptions();
+    renderTypeSetupDescriptions();
   });
 
   // Overrides modal
@@ -1265,7 +1360,7 @@ function bindEvents() {
   $('fc-speak-ans-btn').addEventListener('click', (e) => {
     e.stopPropagation();
     const q = deckOrder[deckIndex];
-    if (q) speakText(q.displayAnswers.slice(0, 5).join('. '));
+    if (q && !q.needsAddress) speakText(q.displayAnswers.slice(0, 5).join('. '));
   });
 
   $('fc-bookmark-btn').addEventListener('click', (e) => {
@@ -1292,7 +1387,7 @@ function bindEvents() {
 
   $('btn-mark-mastered').addEventListener('click', () => {
     const q = deckOrder[deckIndex];
-    if (!q) return;
+    if (!q || q.needsAddress) return;
     toggleProgressFlag(q.id, 'mastered');
     if (filterStatus === 'unmastered' || filterStatus === 'review') {
       renderCardsMode();
@@ -1303,7 +1398,7 @@ function bindEvents() {
 
   $('btn-mark-review').addEventListener('click', () => {
     const q = deckOrder[deckIndex];
-    if (!q) return;
+    if (!q || q.needsAddress) return;
     toggleProgressFlag(q.id, 'review');
     if (filterStatus === 'mastered') {
       renderCardsMode();

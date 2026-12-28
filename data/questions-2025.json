@@ -1084,7 +1084,7 @@
       "requiredCount": 1,
       "is6520": false,
       "dynamicType": null,
-      "distractors": ["1776", "1920 (19th Amendment)", "1971 (26th Amendment)", "During the Revolutionary War"]
+      "distractors": ["1776", "1920", "1971", "During the Revolutionary War"]
     },
     {
       "id": 99,
@@ -1128,7 +1128,7 @@
       "requiredCount": 1,
       "is6520": false,
       "dynamicType": null,
-      "distractors": ["1870 (15th Amendment)", "1787 (U.S. Constitution)", "1945 (After World War II)", "1965 (Voting Rights Act)"]
+      "distractors": ["1870", "1787", "After World War II", "With the 15th Amendment"]
     },
     {
       "id": 103,
@@ -1150,7 +1150,7 @@
       "requiredCount": 1,
       "is6520": false,
       "dynamicType": null,
-      "distractors": ["1914 (Start of World War I)", "1941 (Attack on Pearl Harbor)", "1901 (Turn of the century)", "1950 (Start of the Korean War)"]
+      "distractors": ["Start of World War I in 1914", "Attack on Pearl Harbor in 1941", "Financial panic of 1907", "Start of the Korean War in 1950"]
     },
     {
       "id": 105,

@@ -117,15 +117,15 @@ export function resolveQuestion(question, location, officialsData, overrides = {
     };
   }
 
-  // Location-dependent questions!
+  // Location-dependent questions — locked until user provides an address!
   if (!profile.hasLocation || !loc) {
     return {
       ...question,
-      displayAnswers: question.answers,
-      acceptedAnswers: question.answers,
+      displayAnswers: [],
+      acceptedAnswers: [],
       isPersonalized: false,
       needsAddress: true,
-      note: 'Enter your U.S. address above to automatically see your personalized official answer.'
+      note: 'Enter your U.S. address above to unlock your personalized official answer.'
     };
   }
 
@@ -262,6 +262,67 @@ export function resolveQuestion(question, location, officialsData, overrides = {
 }
 
 /**
+ * Clean USCIS editorial parenthetical notation & formatting cues for Multiple Choice options
+ * so neither parentheses, capitalization, nor trailing punctuation ever give away the right answer.
+ */
+export function cleanMcOptionText(raw) {
+  let s = String(raw || '').trim();
+  if (!s) return '';
+
+  // Special multi-choice / editorial replacements
+  s = s.replace(/\(U\.S\. or national\)/gi, 'U.S.');
+  s = s.replace(/\(Example of\)\s*/gi, '');
+  s = s.replace(/\s*\(or [^)]+\)/gi, '');
+  s = s.replace(/\s*\(during\)/gi, '');
+  s = s.replace(/\s*\(disagreements\)/gi, '');
+  s = s.replace(/\s*\(help, do important work for\)/gi, '');
+  s = s.replace(/\s*\(do important work for\)/gi, '');
+  s = s.replace(/\s*\(boarding, quartering\)/gi, '');
+  s = s.replace(/\s*\(taxation without representation\)/gi, '');
+  s = s.replace(/\s*\(cars, internal combustion engine\)/gi, '');
+  s = s.replace(/\s*\(Defense\)/gi, '');
+  s = s.replace(/\s*\(Connecticut Compromise\)/gi, '');
+  s = s.replace(/\s*\(Tea Act\)/gi, '');
+  s = s.replace(/\s*\(Coercive\)/gi, '');
+  s = s.replace(/\s*\(Emancipation Proclamation\)/gi, '');
+  s = s.replace(/\s*\(Louisiana Purchase\)/gi, '');
+  s = s.replace(/\s*\(Battle of Trenton\)/gi, '');
+  s = s.replace(/\s*\(British surrender at Yorktown\)/gi, '');
+  s = s.replace(/\s*\(Created the Interstate System\)/gi, '');
+  s = s.replace(/\s*\(Washington[’']s Birthday\)/gi, '');
+  s = s.replace(/\s*\(IC\)/gi, '');
+  s = s.replace(/\s*\(16th Amendment\)/gi, '');
+  s = s.replace(/\s*\(Women and men can vote\.?\)/gi, '');
+  s = s.replace(/\s*\(police\)/gi, '');
+  s = s.replace(/\s*\(fire departments\)/gi, '');
+  s = s.replace(/\s*\(England, France[^)]*\)/gi, '');
+  s = s.replace(/\s*\(Germany, [^)]*\)/gi, '');
+
+  // Year in parentheses like "The Great Crash (1929)" -> "The Great Crash of 1929"
+  s = s.replace(/\s*\((\d{4})\)/g, ' of $1');
+
+  // Redundant numeric duplicates like "Twenty-seven (27)" or "Six (6) years" -> "Twenty-seven", "Six years"
+  s = s.replace(/\s*\(\d+\)/g, '');
+
+  // Distractor explanatory notes after a year like "1920 (19th Amendment)" -> "1920"
+  s = s.replace(/^(\d{4})\s*\([^)]+\)$/, '$1');
+
+  // Unwrap all remaining natural parenthetical words: "(Thomas) Jefferson" -> "Thomas Jefferson",
+  // "Pacific (Ocean)" -> "Pacific Ocean", "(Because of) the state's population" -> "Because of the state's population"
+  s = s.replace(/[()]/g, '');
+
+  // Clean whitespace and trailing period
+  s = s.replace(/\s+/g, ' ').trim();
+  s = s.replace(/\.$/, '').trim();
+
+  // Standardize leading capitalization (unless starting with a quote)
+  if (s.length > 0 && /^[a-z]/.test(s)) {
+    s = s[0].toUpperCase() + s.slice(1);
+  }
+  return s;
+}
+
+/**
  * Generates 4 multiple-choice options (1 correct + 3 plausible distractors) for any resolved question.
  */
 export function buildMultipleChoiceOptions(resolvedQ, location, officialsData, overrides = {}) {
@@ -272,15 +333,19 @@ export function buildMultipleChoiceOptions(resolvedQ, location, officialsData, o
   // Helper to build a single correct label for multi-answer questions (e.g., "Name two...")
   let correctLabel = '';
   if (resolvedQ.requiredCount > 1 && resolvedQ.displayAnswers.length >= resolvedQ.requiredCount) {
-    const picked = shuffle(resolvedQ.displayAnswers).slice(0, resolvedQ.requiredCount);
+    const picked = shuffle(resolvedQ.displayAnswers)
+      .slice(0, resolvedQ.requiredCount)
+      .map(cleanMcOptionText);
     if (picked.length === 2) {
       correctLabel = `${picked[0]} and ${picked[1]}`;
     } else {
       correctLabel = `${picked.slice(0, -1).join(', ')}, and ${picked[picked.length - 1]}`;
     }
   } else {
-    // Pick one valid official answer to display as the correct choice
-    correctLabel = resolvedQ.displayAnswers[0];
+    // Pick a random official answer (cleaned of USCIS parentheses) for variety
+    const pool = resolvedQ.displayAnswers || [];
+    const chosen = pool.length > 1 ? shuffle(pool)[0] : pool[0];
+    correctLabel = cleanMcOptionText(chosen);
   }
 
   let distractorPool = [...(resolvedQ.distractors || [])];
@@ -324,22 +389,19 @@ export function buildMultipleChoiceOptions(resolvedQ, location, officialsData, o
       ...shuffle(uniqueNames(otherState, exclude)).slice(0, 6)
     ];
     distractorPool = uniqueNames(candidates, exclude).slice(0, 6);
-  } else if (resolvedQ.needsAddress) {
-    distractorPool = [
-      'Washington, D.C. (Federal Representative)',
-      'The Vice President of the United States',
-      'The Chief Justice of the Supreme Court'
-    ];
   } else {
     // Filter out any distractor that accidentally matches the current federal official
     const exclude = new Set([
-      ...resolvedQ.displayAnswers,
-      ...(resolvedQ.acceptedAnswers || [])
+      correctLabel,
+      ...resolvedQ.displayAnswers.map(cleanMcOptionText),
+      ...(resolvedQ.acceptedAnswers || []).map(cleanMcOptionText)
     ]);
-    distractorPool = uniqueNames(distractorPool, exclude);
+    distractorPool = uniqueNames(distractorPool.map(cleanMcOptionText), exclude);
   }
 
-  const chosenDistractors = shuffle(distractorPool).slice(0, 3);
+  const chosenDistractors = shuffle(distractorPool.map(cleanMcOptionText))
+    .filter((d) => d && d.toLowerCase() !== correctLabel.toLowerCase())
+    .slice(0, 3);
   const options = shuffle([
     { label: correctLabel, isCorrect: true },
     ...chosenDistractors.map((label) => ({ label, isCorrect: false }))

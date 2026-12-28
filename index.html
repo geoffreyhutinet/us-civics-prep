@@ -162,6 +162,12 @@
         </div>
       </section>
 
+      <!-- 65/20 Exemption Active Banner -->
+      <div id="banner-6520" class="info-banner banner-gold hidden" role="status">
+        <span>★ <strong>65/20 Exemption Active:</strong> Showing only the 20 starred USCIS questions (for applicants 65+ with 20+ years as a permanent resident).</span>
+        <button type="button" id="btn-disable-6520" class="btn btn-secondary btn-sm">Show All Questions</button>
+      </div>
+
       <!-- Shared Filters Bar -->
       <section class="filters-bar" id="filters-bar">
         <div class="filter-group">
@@ -234,6 +240,14 @@
                 </div>
                 <div class="card-back-question" id="fc-question-back"></div>
                 <ul class="official-answers-list" id="fc-answers-list"></ul>
+                <div class="locked-address-box hidden" id="fc-locked-box">
+                  <div class="locked-icon" aria-hidden="true">🔒</div>
+                  <div class="locked-title">Your U.S. address is required for this question</div>
+                  <p class="locked-desc">
+                    This official USCIS answer depends on your state and congressional district. Enter your address above to unlock it.
+                  </p>
+                  <button type="button" class="btn btn-primary btn-sm js-focus-address">📍 Enter My Address</button>
+                </div>
                 <div class="card-note-box hidden" id="fc-note-box"></div>
                 <div class="card-flip-hint">Click card or press <kbd>Space</kbd> to flip back</div>
               </div>
@@ -264,6 +278,11 @@
           <div class="setup-header">
             <h3>Multiple Choice Practice &amp; Official Exam Simulator</h3>
             <p id="mc-version-desc"></p>
+          </div>
+
+          <div id="mc-address-banner" class="info-banner banner-warn hidden">
+            <span>🔒 <strong>Address required for local questions:</strong> Your Senators, Representative, Governor, and State Capital are locked until you enter your U.S. address above.</span>
+            <button type="button" class="btn btn-primary btn-sm js-focus-address">📍 Enter Address</button>
           </div>
 
           <div class="setup-mode-grid">
@@ -339,6 +358,11 @@
           <div class="setup-header">
             <h3>Type Your Answer — Active Recall Practice</h3>
             <p>The real USCIS civics exam has no multiple-choice options. Practice recalling answers from memory with smart USCIS grading (accepts synonyms, partial official names, and minor typos).</p>
+          </div>
+
+          <div id="type-address-banner" class="info-banner banner-warn hidden">
+            <span>🔒 <strong>Address required for local questions:</strong> Your Senators, Representative, Governor, and State Capital are locked until you enter your U.S. address above.</span>
+            <button type="button" class="btn btn-primary btn-sm js-focus-address">📍 Enter Address</button>
           </div>
 
           <div class="setup-mode-grid">
