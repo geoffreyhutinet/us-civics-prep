@@ -31,17 +31,20 @@ import {
   startDictation,
   stopDictation
 } from './speech.js';
+import { createOralInterviewController } from './oralInterview.js';
 
 // ==================== App State ====================
 let appState = loadState();
 let banks = { '2025': null, '2008': null };
 let officialsData = null;
 
-let activeMode = 'cards'; // 'cards' | 'mc' | 'type'
+let activeMode = 'cards'; // 'all' | 'cards' | 'mc' | 'type' | 'oral'
 let cardsSubView = 'deck'; // 'deck' | 'list'
+let hideAllAnswers = false;
 let filterCategory = 'all';
 let filterStatus = 'all';
 let filterSearch = '';
+let oralController = null;
 
 // Flashcard Deck Runtime
 let deckOrder = [];
@@ -120,7 +123,37 @@ function getFilteredQuestions() {
 // ==================== Initialization ====================
 async function init() {
   applyTheme();
+
+  oralController = createOralInterviewController({
+    getAppState: () => appState,
+    getBank: () => getCurrentBank(),
+    getAllResolvedQuestions,
+    getSimFormat,
+    onRecordAnswer: (isCorrect, opts = {}) => {
+      if (opts.adjustCorrection) {
+        appState.stats.questionsCorrect += 1;
+        saveState(appState);
+      } else {
+        recordAnswerStat(appState, isCorrect);
+      }
+      renderProgressSummary();
+    },
+    onFlagMissed: (ids) => {
+      const prog = getVersionProgress();
+      for (const id of ids) {
+        if (!prog.review.includes(id)) {
+          prog.review.push(id);
+          prog.mastered = prog.mastered.filter((x) => x !== id);
+        }
+      }
+      saveState(appState);
+      renderProgressSummary();
+    },
+    onFocusAddress: focusAddressInput
+  });
+
   bindEvents();
+  oralController.bindEvents();
 
   try {
     const [b2025, b2008, baseOfficials] = await Promise.all([
@@ -142,6 +175,7 @@ async function init() {
         populateManualDistrictSelect();
         renderLocationPanel();
         renderCardsMode();
+        renderAllQuestionsMode();
       }
     });
   } catch (err) {
@@ -374,8 +408,10 @@ async function handleAddressLookup(addressStr) {
     populateManualStateSelect();
     renderLocationPanel(false);
     renderCardsMode();
+    renderAllQuestionsMode();
     renderMcSetupDescriptions();
     renderTypeSetupDescriptions();
+    oralController?.renderSetup();
     if (mcSession) renderMcQuestion();
     if (typeSession) renderTypeQuestion();
   } catch (err) {
@@ -390,6 +426,9 @@ async function handleAddressLookup(addressStr) {
 function setActiveMode(mode) {
   stopSpeaking();
   stopDictation();
+  if (activeMode === 'oral' && mode !== 'oral') {
+    oralController?.stopSession(true);
+  }
   activeMode = mode;
 
   document.querySelectorAll('.mode-tab').forEach((btn) => {
@@ -398,14 +437,118 @@ function setActiveMode(mode) {
     btn.setAttribute('aria-selected', String(isAct));
   });
 
+  $('panel-all').classList.toggle('hidden', mode !== 'all');
   $('panel-cards').classList.toggle('hidden', mode !== 'cards');
   $('panel-mc').classList.toggle('hidden', mode !== 'mc');
   $('panel-type').classList.toggle('hidden', mode !== 'type');
-  $('search-wrap').classList.toggle('hidden', mode !== 'cards');
+  $('panel-oral').classList.toggle('hidden', mode !== 'oral');
 
+  // Show filters bar for All Questions, Card Notes, Multiple Choice, Type Answer; hide in Oral Interview
+  $('filters-bar').classList.toggle('hidden', mode === 'oral');
+  $('search-wrap').classList.toggle('hidden', mode !== 'cards' && mode !== 'all');
+
+  if (mode === 'all') renderAllQuestionsMode();
   if (mode === 'cards') renderCardsMode();
   if (mode === 'mc') renderMcSetupDescriptions();
   if (mode === 'type') renderTypeSetupDescriptions();
+  if (mode === 'oral') oralController?.renderSetup();
+}
+
+// ==================== MODE 0: ALL QUESTIONS (STUDY GUIDE) ====================
+function renderAllQuestionsMode() {
+  const filtered = getFilteredQuestions();
+  $('pool-count').textContent = `${filtered.length} question${filtered.length === 1 ? '' : 's'}`;
+
+  const container = $('all-questions-container');
+  const jumpWrap = $('all-q-jump-pills');
+  const prog = getVersionProgress();
+
+  const hideBtn = $('btn-toggle-hide-answers');
+  hideBtn.setAttribute('aria-pressed', String(hideAllAnswers));
+  hideBtn.textContent = hideAllAnswers ? '👁️ Show All Answers' : '👁️ Hide Answers (Self-Test)';
+
+  if (filtered.length === 0) {
+    jumpWrap.innerHTML = '';
+    container.innerHTML = `<div class="empty-state">No questions match your current filters.</div>`;
+    return;
+  }
+
+  // Group by official USCIS category & subcategory
+  const groups = new Map();
+  for (const q of filtered) {
+    const key = `${q.category} — ${q.subcategory}`;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(q);
+  }
+
+  // Section jump pills
+  const uniqueCats = [...new Set(filtered.map((q) => q.category))];
+  jumpWrap.innerHTML = uniqueCats
+    .map(
+      (cat, idx) =>
+        `<button type="button" class="chip-btn js-jump-section" data-target="sec-cat-${idx}">${escapeHtml(cat)}</button>`
+    )
+    .join('');
+
+  const seenCatAnchor = new Set();
+  let html = '';
+
+  for (const [groupTitle, items] of groups.entries()) {
+    const catName = items[0].category;
+    const catIdx = uniqueCats.indexOf(catName);
+    let anchorAttr = '';
+    if (!seenCatAnchor.has(catName)) {
+      seenCatAnchor.add(catName);
+      anchorAttr = `id="sec-cat-${catIdx}"`;
+    }
+
+    html += `
+      <div class="study-section-group" ${anchorAttr}>
+        <div class="study-section-heading">
+          <h3>${escapeHtml(groupTitle)}</h3>
+          <span class="study-section-count">${items.length} question${items.length === 1 ? '' : 's'}</span>
+        </div>
+        ${items
+          .map((q) => {
+            const isMastered = prog.mastered.includes(q.id);
+            const isReview = prog.review.includes(q.id);
+            const isBm = prog.bookmarked.includes(q.id);
+            return `
+            <article class="study-row">
+              <div>
+                <div class="study-row-meta">
+                  <span class="card-qnum">#${q.id}</span>
+                  ${q.is6520 ? '<span class="badge badge-star">★ 65/20</span>' : ''}
+                  ${q.isPersonalized ? '<span class="badge badge-personal">📍 Personalized</span>' : ''}
+                  ${q.needsAddress ? '<span class="badge badge-warn">🔒 Address Required</span>' : ''}
+                  ${!q.needsAddress && isMastered ? '<span class="badge badge-mastered">✓ Mastered</span>' : ''}
+                  ${!q.needsAddress && isReview ? '<span class="badge badge-review">Review</span>' : ''}
+                </div>
+                <h4 class="study-row-q">${escapeHtml(q.question)}</h4>
+                ${
+                  q.needsAddress
+                    ? `<div class="note-locked-inline">
+                         <span>🔒 Enter your U.S. address above to unlock your personalized answer.</span>
+                         <button type="button" class="btn btn-primary btn-sm js-focus-address">📍 Enter Address</button>
+                       </div>`
+                    : `<ul class="study-row-answers${hideAllAnswers ? ' answers-blurred' : ''}" data-qid="${q.id}">
+                         ${q.displayAnswers.map((a) => `<li>${escapeHtml(a)}</li>`).join('')}
+                       </ul>`
+                }
+              </div>
+              <div class="study-row-controls">
+                <button type="button" class="btn btn-ghost btn-sm study-speak-btn" data-id="${q.id}" title="Read question aloud">🔊 Listen</button>
+                <button type="button" class="btn btn-ghost btn-sm study-bm-btn" data-id="${q.id}">${isBm ? '★ Saved' : '☆ Save'}</button>
+                <button type="button" class="btn btn-secondary btn-sm study-master-btn" data-id="${q.id}" ${q.needsAddress ? 'disabled title="Enter your address first"' : ''}>${isMastered ? '✓ Mastered' : 'Mark Mastered'}</button>
+              </div>
+            </article>`;
+          })
+          .join('')}
+      </div>
+    `;
+  }
+
+  container.innerHTML = html;
 }
 
 // ==================== MODE 1: CARD NOTES ====================
@@ -1138,8 +1281,10 @@ function renderAll() {
   renderLocationPanel();
   renderProgressSummary();
   renderCardsMode();
+  renderAllQuestionsMode();
   renderMcSetupDescriptions();
   renderTypeSetupDescriptions();
+  oralController?.renderSetup();
 }
 
 // ==================== Event Bindings ====================
@@ -1159,6 +1304,7 @@ function bindEvents() {
       $('type-active').classList.add('hidden');
       $('type-summary').classList.add('hidden');
       $('type-setup').classList.remove('hidden');
+      oralController?.stopSession(true);
       renderAll();
     });
   });
@@ -1242,8 +1388,10 @@ function bindEvents() {
     showAddressFeedback('', 'info');
     renderLocationPanel(false);
     renderCardsMode();
+    renderAllQuestionsMode();
     renderMcSetupDescriptions();
     renderTypeSetupDescriptions();
+    oralController?.renderSetup();
   });
 
   // Overrides modal
@@ -1267,6 +1415,7 @@ function bindEvents() {
     closeOverridesModal();
     renderLocationPanel();
     renderCardsMode();
+    renderAllQuestionsMode();
   });
 
   $('overrides-form').addEventListener('submit', (e) => {
@@ -1285,6 +1434,7 @@ function bindEvents() {
     closeOverridesModal();
     renderLocationPanel();
     renderCardsMode();
+    renderAllQuestionsMode();
   });
 
   // Mode tabs
@@ -1297,18 +1447,21 @@ function bindEvents() {
     filterCategory = e.target.value;
     deckIndex = 0;
     renderCardsMode();
+    renderAllQuestionsMode();
   });
 
   $('filter-status').addEventListener('change', (e) => {
     filterStatus = e.target.value;
     deckIndex = 0;
     renderCardsMode();
+    renderAllQuestionsMode();
   });
 
   $('filter-search').addEventListener('input', (e) => {
     filterSearch = e.target.value;
     deckIndex = 0;
     renderCardsMode();
+    renderAllQuestionsMode();
   });
 
   $('btn-reset-progress').addEventListener('click', () => {
@@ -1316,6 +1469,50 @@ function bindEvents() {
       resetProgress(appState, appState.testVersion);
       renderProgressSummary();
       renderCardsMode();
+      renderAllQuestionsMode();
+    }
+  });
+
+  // All Questions (Study Guide) events
+  $('btn-toggle-hide-answers').addEventListener('click', () => {
+    hideAllAnswers = !hideAllAnswers;
+    renderAllQuestionsMode();
+  });
+
+  $('btn-print-guide').addEventListener('click', () => {
+    window.print();
+  });
+
+  $('all-q-jump-pills').addEventListener('click', (e) => {
+    const btn = e.target.closest('.js-jump-section');
+    if (!btn) return;
+    const target = document.getElementById(btn.dataset.target);
+    if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+
+  $('all-questions-container').addEventListener('click', (e) => {
+    const blurred = e.target.closest('.answers-blurred');
+    if (blurred) {
+      blurred.classList.remove('answers-blurred');
+      return;
+    }
+    const speakBtn = e.target.closest('.study-speak-btn');
+    if (speakBtn) {
+      const id = Number(speakBtn.dataset.id);
+      const q = getAllResolvedQuestions().find((x) => x.id === id);
+      if (q) speakText(q.question);
+      return;
+    }
+    const bmBtn = e.target.closest('.study-bm-btn');
+    if (bmBtn) {
+      toggleProgressFlag(Number(bmBtn.dataset.id), 'bookmarked');
+      renderAllQuestionsMode();
+      return;
+    }
+    const mBtn = e.target.closest('.study-master-btn');
+    if (mBtn && !mBtn.disabled) {
+      toggleProgressFlag(Number(mBtn.dataset.id), 'mastered');
+      renderAllQuestionsMode();
     }
   });
 

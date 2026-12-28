@@ -12,10 +12,12 @@ A free, zero-API-key, open-source web app to help naturalization applicants prep
   - Uses the free **U.S. Census Bureau Geocoder API** (with OpenStreetMap Nominatim fallback) directly in the browser — **no API keys, no backend, no account required**.
   - Automatically populates your **State Capital**, **State Governor**, **U.S. Senators**, and **U.S. Representative** (plus DC/territory rules!) across all study modes.
   - Live-syncs current members of Congress from [`unitedstates/congress-legislators`](https://github.com/unitedstates/congress-legislators) with an offline bundled snapshot fallback and manual override support.
-- **Three Study Modes**
-  1. **Card Notes**: Interactive 3D flashcards (with audio read-aloud, keyboard shortcuts, shuffle, mastery/review/bookmark tracking) + a searchable **All Notes List** view.
-  2. **Multiple Choice**: Custom filtered quizzes plus an **Official USCIS Interview Simulator** with authentic early-stop pass/fail logic and realistic distractors (including real Senators, Representatives, Governors, and State Capitals!).
-  3. **Type Your Answer**: Active recall practice with optional voice dictation, smart USCIS answer grading (synonyms, optional parentheticals, number words, multi-answer verification, typo tolerance), hints, and self-check override.
+- **Five Study Modes**
+  1. **All Questions (Study Guide)**: Every official question grouped by USCIS section with instant search, section jump pills, Hide/Show Answers self-testing, audio playback, and a clean print view.
+  2. **Card Notes**: Interactive 3D flashcards (with audio read-aloud, keyboard shortcuts, shuffle, mastery/review/bookmark tracking) plus an All Notes grid view.
+  3. **Multiple Choice**: Custom filtered quizzes plus an **Official USCIS Simulation** with authentic early-stop pass/fail logic and clean, parenthesis-free distractors.
+  4. **Type Your Answer**: Active recall practice with optional voice dictation, smart USCIS answer grading (synonyms, optional parentheticals, number words, multi-answer verification, typo tolerance), hints, and self-check override.
+  5. **Oral Interview (Voice Replica)**: Realistic two-way voice simulation of the USCIS naturalization interview — the officer speaks questions aloud, listens to your spoken answers via microphone, supports saying "repeat", offers a Listen-Only mode, and applies official pass/fail thresholds.
 
 ## Privacy
 

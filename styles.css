@@ -662,6 +662,7 @@ html, body {
 
 .mode-tabs {
   display: inline-flex;
+  flex-wrap: wrap;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 14px;
@@ -675,14 +676,14 @@ html, body {
   background: transparent;
   color: var(--text-muted);
   font-family: inherit;
-  font-size: 0.92rem;
+  font-size: 0.88rem;
   font-weight: 700;
-  padding: 9px 16px;
+  padding: 9px 13px;
   border-radius: 10px;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
   transition: all 0.16s ease;
 }
 
@@ -1629,6 +1630,405 @@ kbd {
   0% { box-shadow: 0 0 0 0 rgba(184, 29, 51, 0.45); }
   50% { box-shadow: 0 0 0 8px rgba(184, 29, 51, 0.12); }
   100% { box-shadow: var(--shadow-sm); }
+}
+
+/* ==================== Mode 0: All Questions Study Guide ==================== */
+.all-q-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+
+.section-jump-pills {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.all-q-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.all-questions-container {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.study-section-group {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.study-section-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  padding-bottom: 8px;
+  border-bottom: 2px solid var(--border);
+  margin: 0;
+}
+
+.study-section-heading h3 {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: 1.25rem;
+  color: var(--text);
+}
+
+.study-section-count {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.study-row {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 15px 18px;
+  box-shadow: var(--shadow-sm);
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 14px;
+  align-items: start;
+}
+
+.study-row-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 5px;
+}
+
+.study-row-q {
+  margin: 0 0 8px;
+  font-family: var(--font-serif);
+  font-size: 1.08rem;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.study-row-answers {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 0.9rem;
+  color: var(--text);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.study-row-answers.answers-blurred {
+  cursor: pointer;
+  user-select: none;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--surface-subtle);
+  border: 1px dashed var(--border-strong);
+  list-style: none;
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+.study-row-answers.answers-blurred li {
+  display: none;
+}
+
+.study-row-answers.answers-blurred::before {
+  content: '👁️ Click to reveal official USCIS answer';
+  font-style: normal;
+  font-weight: 600;
+  font-size: 0.84rem;
+  color: var(--navy);
+}
+
+.study-row-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: flex-end;
+}
+
+/* ==================== Mode 4: Oral Interview (Voice Replica) ==================== */
+.mode-tab-voice.active {
+  background: var(--crimson);
+  color: #ffffff;
+}
+
+[data-theme='dark'] .mode-tab-voice.active {
+  color: #ffffff;
+}
+
+.oral-rules-box {
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--navy);
+  border-radius: 12px;
+  padding: 14px 16px;
+  margin-bottom: 18px;
+  font-size: 0.92rem;
+  line-height: 1.5;
+}
+
+.oral-settings-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 14px;
+  margin-bottom: 16px;
+}
+
+.oral-toggles-row {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 22px;
+}
+
+.checkbox-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 0.9rem;
+  font-weight: 500;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.checkbox-pill input, .inline-check input {
+  width: 17px;
+  height: 17px;
+  accent-color: var(--navy);
+  cursor: pointer;
+}
+
+.inline-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.oral-start-wrap {
+  text-align: center;
+}
+
+.btn-lg {
+  font-size: 1rem;
+  padding: 13px 26px;
+  border-radius: 12px;
+}
+
+.oral-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 0 18px;
+}
+
+.oral-avatar {
+  position: relative;
+  width: 96px;
+  height: 96px;
+  display: grid;
+  place-items: center;
+}
+
+.avatar-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 3px solid var(--border-strong);
+  transition: all 0.25s ease;
+}
+
+.avatar-core {
+  width: 78px;
+  height: 78px;
+  border-radius: 50%;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  z-index: 2;
+}
+
+.avatar-icon {
+  font-size: 1.7rem;
+  line-height: 1;
+}
+
+.wave-bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 14px;
+  opacity: 0.25;
+}
+
+.wave-bars span {
+  width: 3px;
+  height: 5px;
+  border-radius: 99px;
+  background: var(--navy);
+}
+
+.oral-avatar.speaking .avatar-ring {
+  border-color: var(--navy);
+  box-shadow: 0 0 0 8px var(--navy-soft);
+  animation: oralPulse 1.3s ease-in-out infinite;
+}
+
+.oral-avatar.speaking .wave-bars {
+  opacity: 1;
+}
+
+.oral-avatar.speaking .wave-bars span {
+  animation: waveBounce 0.7s ease-in-out infinite alternate;
+}
+
+.oral-avatar.speaking .wave-bars span:nth-child(2) { animation-delay: 0.15s; }
+.oral-avatar.speaking .wave-bars span:nth-child(3) { animation-delay: 0.3s; }
+.oral-avatar.speaking .wave-bars span:nth-child(4) { animation-delay: 0.45s; }
+
+.oral-avatar.listening .avatar-ring {
+  border-color: var(--crimson);
+  box-shadow: 0 0 0 10px var(--crimson-soft);
+  animation: oralPulse 1.05s ease-in-out infinite;
+}
+
+.oral-avatar.listening .wave-bars {
+  opacity: 1;
+}
+
+.oral-avatar.listening .wave-bars span {
+  background: var(--crimson);
+  animation: waveBounce 0.55s ease-in-out infinite alternate;
+}
+
+.oral-avatar.passed .avatar-ring {
+  border-color: var(--green);
+  box-shadow: 0 0 0 8px var(--green-soft);
+}
+
+@keyframes oralPulse {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.07); }
+}
+
+@keyframes waveBounce {
+  0% { height: 4px; }
+  100% { height: 14px; }
+}
+
+.oral-status-text {
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: var(--text-muted);
+  text-align: center;
+}
+
+.oral-question-card {
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 18px 20px;
+  margin-bottom: 16px;
+}
+
+.oral-blind-placeholder {
+  font-family: var(--font-sans) !important;
+  font-size: 1.05rem !important;
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+.oral-controls-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.oral-transcript-box {
+  background: var(--surface);
+  border: 1.5px solid var(--border);
+  border-radius: 12px;
+  padding: 12px 16px;
+  min-height: 48px;
+  font-size: 0.96rem;
+  font-weight: 600;
+  color: var(--text);
+  display: flex;
+  align-items: center;
+}
+
+.oral-voice-buttons {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.btn-mic-main.recording {
+  background: var(--crimson);
+  color: #ffffff;
+}
+
+.oral-fallback-form {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding-top: 6px;
+  border-top: 1px dashed var(--border);
+}
+
+.oral-fallback-form input {
+  flex: 1;
+}
+
+@media (max-width: 680px) {
+  .study-row {
+    grid-template-columns: 1fr;
+  }
+  .study-row-controls {
+    flex-direction: row;
+    align-items: center;
+  }
+}
+
+@media print {
+  .top-header, .workspace-bar, .filters-bar, .all-q-toolbar, .app-footer,
+  .location-form-wrap, .location-header-actions, .study-row-controls {
+    display: none !important;
+  }
+  body, .surface, .study-row, .civic-location-card {
+    background: #ffffff !important;
+    color: #000000 !important;
+    box-shadow: none !important;
+  }
+  .study-row {
+    break-inside: avoid;
+    border: 1px solid #ccc;
+  }
 }
 
 /* ==================== Modal ==================== */

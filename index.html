@@ -133,6 +133,10 @@
       <!-- Mode Tabs + Quick Stats -->
       <section class="workspace-bar">
         <nav class="mode-tabs" role="tablist" aria-label="Study Modes">
+          <button class="mode-tab" role="tab" aria-selected="false" data-mode="all" id="tab-all">
+            <span class="tab-icon">📖</span>
+            <span>All Questions</span>
+          </button>
           <button class="mode-tab active" role="tab" aria-selected="true" data-mode="cards" id="tab-cards">
             <span class="tab-icon">🗂️</span>
             <span>Card Notes</span>
@@ -143,7 +147,11 @@
           </button>
           <button class="mode-tab" role="tab" aria-selected="false" data-mode="type" id="tab-type">
             <span class="tab-icon">⌨️</span>
-            <span>Type Your Answer</span>
+            <span>Type Answer</span>
+          </button>
+          <button class="mode-tab mode-tab-voice" role="tab" aria-selected="false" data-mode="oral" id="tab-oral">
+            <span class="tab-icon">🎙️</span>
+            <span>Oral Interview</span>
           </button>
         </nav>
 
@@ -193,6 +201,22 @@
           <span class="pool-count" id="pool-count">128 questions</span>
           <button type="button" id="btn-reset-progress" class="link-btn link-danger" title="Reset mastery progress for this test version">Reset Progress</button>
         </div>
+      </section>
+
+      <!-- ==================== MODE 0: ALL QUESTIONS (STUDY GUIDE) ==================== -->
+      <section id="panel-all" class="mode-panel hidden" role="tabpanel">
+        <div class="all-q-toolbar">
+          <div class="section-jump-pills" id="all-q-jump-pills"></div>
+          <div class="all-q-actions">
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-toggle-hide-answers" aria-pressed="false">
+              👁️ Hide Answers (Self-Test)
+            </button>
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-print-guide">
+              🖨️ Print Sheet
+            </button>
+          </div>
+        </div>
+        <div id="all-questions-container" class="all-questions-container"></div>
       </section>
 
       <!-- ==================== MODE 1: CARD NOTES ==================== -->
@@ -453,6 +477,148 @@
 
         <!-- Type Summary -->
         <div id="type-summary" class="quiz-summary-card hidden"></div>
+      </section>
+
+      <!-- ==================== MODE 4: ORAL INTERVIEW (VOICE REPLICA) ==================== -->
+      <section id="panel-oral" class="mode-panel hidden" role="tabpanel">
+        <!-- Setup Screen -->
+        <div id="oral-setup" class="quiz-setup-card">
+          <div class="setup-header">
+            <div class="option-badge badge-crimson" style="margin-bottom:8px">Official USCIS Oral Exam Replica</div>
+            <h3>Voice-Interactive Mock Civics Interview</h3>
+            <p>Experience the real naturalization civics test: the USCIS officer asks questions out loud, listens to your spoken answers through your microphone, and stops as soon as you pass or miss the threshold.</p>
+          </div>
+
+          <div id="oral-address-banner" class="info-banner banner-warn hidden">
+            <span>🔒 <strong>Address required for the real interview:</strong> The USCIS officer asks about your state’s Senators, Representative, Governor, and Capital. Enter your U.S. address above first.</span>
+            <button type="button" class="btn btn-primary btn-sm js-focus-address">📍 Enter Address</button>
+          </div>
+
+          <div id="oral-browser-note" class="info-banner banner-gold hidden" style="margin-bottom:16px">
+            <span>ℹ️ Your browser doesn’t support built-in microphone speech recognition. You can still hear the officer speak and type your answers below — or open this site in <strong>Chrome, Edge, or Safari</strong> for full two-way voice!</span>
+          </div>
+
+          <div class="oral-rules-box" id="oral-rules-summary"></div>
+
+          <div class="oral-settings-grid">
+            <label class="field-label">
+              Officer Voice
+              <select id="oral-voice-select" class="select-input"></select>
+            </label>
+            <label class="field-label">
+              Speaking Pace
+              <select id="oral-rate-select" class="select-input">
+                <option value="0.85">Slow &amp; Clear (0.85x)</option>
+                <option value="0.96" selected>Natural Officer Pace (0.96x)</option>
+                <option value="1.1">Brisk (1.1x)</option>
+              </select>
+            </label>
+          </div>
+
+          <div class="oral-toggles-row">
+            <label class="checkbox-pill">
+              <input type="checkbox" id="oral-handsfree-toggle" checked />
+              <span>Hands-free auto-listen &amp; auto-advance on correct answers</span>
+            </label>
+            <label class="checkbox-pill">
+              <input type="checkbox" id="oral-blind-toggle" />
+              <span>Listen-Only Mode (hide question text until you answer)</span>
+            </label>
+          </div>
+
+          <div class="oral-start-wrap">
+            <button type="button" class="btn btn-primary btn-lg" id="btn-start-oral">
+              🎙️ Begin Official Voice Interview
+            </button>
+            <p class="privacy-note" style="margin-top:8px">
+              Tip: During the interview, you can say <strong>“Repeat”</strong> or <strong>“Say that again”</strong> out loud at any time, just like in a real USCIS interview.
+            </p>
+          </div>
+        </div>
+
+        <!-- Active Voice Interview -->
+        <div id="oral-active" class="quiz-active-card hidden">
+          <div class="quiz-top-meta">
+            <div>
+              <span class="quiz-badge badge-crimson">🎙️ Live Oral Interview</span>
+              <span class="quiz-progress-text" id="oral-progress-text">Question 1 of 20</span>
+            </div>
+            <div class="quiz-score-pills">
+              <span class="score-pill pill-correct">✓ <span id="oral-correct-count">0</span></span>
+              <span class="score-pill pill-wrong">✕ <span id="oral-wrong-count">0</span></span>
+              <button type="button" class="btn btn-ghost btn-sm" id="btn-quit-oral">End Interview</button>
+            </div>
+          </div>
+
+          <div class="quiz-progress-track">
+            <div class="quiz-progress-fill" id="oral-progress-fill"></div>
+          </div>
+
+          <!-- Officer Stage -->
+          <div class="oral-stage">
+            <div class="oral-avatar idle" id="oral-avatar" aria-hidden="true">
+              <div class="avatar-ring"></div>
+              <div class="avatar-core">
+                <span class="avatar-icon">🏛️</span>
+                <div class="wave-bars">
+                  <span></span><span></span><span></span><span></span>
+                </div>
+              </div>
+            </div>
+            <div class="oral-status-text" id="oral-status-text">Ready</div>
+          </div>
+
+          <!-- Question Display -->
+          <div class="oral-question-card">
+            <div class="quiz-q-header">
+              <span class="card-qnum" id="oral-qnum">Question 1</span>
+              <label class="inline-check">
+                <input type="checkbox" id="oral-blind-active-toggle" />
+                <span>Hide text (listen-only)</span>
+              </label>
+            </div>
+            <h3 class="quiz-question-text" id="oral-question-text"></h3>
+            <div class="type-req-hint" id="oral-req-note"></div>
+          </div>
+
+          <!-- Voice Action Controls -->
+          <div class="oral-controls-panel">
+            <div class="oral-transcript-box" id="oral-transcript-text">Ready for your answer.</div>
+            <div class="oral-voice-buttons">
+              <button type="button" class="btn btn-primary btn-mic-main" id="btn-oral-mic">🎙️ Tap to Speak</button>
+              <button type="button" class="btn btn-secondary" id="btn-oral-repeat">🔊 Repeat Question</button>
+              <button type="button" class="btn btn-ghost" id="btn-oral-skip">Skip / Don’t Know</button>
+            </div>
+
+            <form id="oral-fallback-form" class="oral-fallback-form">
+              <input
+                type="text"
+                id="oral-fallback-input"
+                class="text-input"
+                placeholder="Or type your spoken response here if you can’t use a mic..."
+                autocomplete="off"
+              />
+              <button type="submit" class="btn btn-secondary btn-sm" id="btn-oral-submit-text">Submit</button>
+            </form>
+          </div>
+
+          <!-- Feedback -->
+          <div id="oral-feedback-box" class="quiz-feedback-box hidden">
+            <div class="feedback-title" id="oral-feedback-title"></div>
+            <p class="feedback-message" id="oral-feedback-msg"></p>
+            <div class="feedback-official">
+              <strong>Official USCIS accepted answers:</strong>
+              <ul id="oral-official-list"></ul>
+            </div>
+            <div class="feedback-actions">
+              <button type="button" class="btn btn-secondary hidden" id="btn-oral-override">✓ I Said It Right (Count Correct)</button>
+              <button type="button" class="btn btn-primary" id="btn-oral-next">Next Question →</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Oral Interview Summary -->
+        <div id="oral-summary" class="quiz-summary-card hidden"></div>
       </section>
     </main>
 
