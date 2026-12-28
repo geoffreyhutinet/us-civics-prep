@@ -1,0 +1,500 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CivicPath — U.S. Citizenship Civics Test Prep</title>
+  <meta name="description" content="Prepare for the U.S. Citizenship Naturalization Civics Test with personalized local officials from your address, flashcards, multiple choice, and type-your-answer practice." />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2313294B'/%3E%3Cpath d='M32 12l5.2 15.8h16.6l-13.4 9.7 5.1 15.8L32 43.6 18.5 53.3l5.1-15.8-13.4-9.7h16.6z' fill='%23E5B95C'/%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Source+Serif+4:opsz,wght@8..60,600;8..60,700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="top-header">
+      <div class="container header-inner">
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor">
+              <path d="M12 2l2.9 6.6 7.1.7-5.3 4.7 1.6 7L12 17.4 5.7 21l1.6-7L2 9.3l7.1-.7z"/>
+            </svg>
+          </div>
+          <div>
+            <h1 class="brand-title">CivicPath</h1>
+            <p class="brand-sub">U.S. Citizenship Civics Prep</p>
+          </div>
+        </div>
+
+        <div class="header-controls">
+          <div class="segmented-control" role="group" aria-label="USCIS Test Version">
+            <button id="btn-version-2025" class="seg-btn active" data-version="2025" title="For Form N-400 filed on or after Oct 20, 2025">
+              2025 <span class="seg-badge">128Q</span>
+            </button>
+            <button id="btn-version-2008" class="seg-btn" data-version="2008" title="For Form N-400 filed before Oct 20, 2025">
+              2008 <span class="seg-badge">100Q</span>
+            </button>
+          </div>
+
+          <button id="btn-toggle-6520" class="pill-toggle" aria-pressed="false" title="65+ years old & 20+ years permanent resident (20 starred questions)">
+            <span class="star-icon">★</span> 65/20
+          </button>
+
+          <button id="btn-theme" class="icon-btn" title="Toggle Dark Mode" aria-label="Toggle Dark Mode">
+            <span id="theme-icon">☾</span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <main class="container main-content">
+      <!-- Address & Personalized Civic Profile Section -->
+      <section class="civic-location-card" id="location-card">
+        <div class="location-header">
+          <div class="location-heading-group">
+            <span class="eyebrow-pill" id="location-status-pill">Personalize by Address</span>
+            <h2 class="location-title" id="location-title">Enter your U.S. address to unlock your local answers</h2>
+          </div>
+          <div class="location-header-actions">
+            <button id="btn-toggle-location-form" class="btn btn-ghost btn-sm hidden">Change Address</button>
+            <button id="btn-open-overrides" class="btn btn-ghost btn-sm">Edit Officials</button>
+          </div>
+        </div>
+
+        <!-- Address Input Form -->
+        <div id="location-form-wrap" class="location-form-wrap">
+          <p class="location-desc">
+            Your Senators, U.S. Representative, State Governor, and State Capital are filled in automatically for every flashcard and quiz.
+          </p>
+
+          <form id="address-form" class="address-form" novalidate>
+            <div class="address-input-group">
+              <span class="input-icon" aria-hidden="true">📍</span>
+              <input
+                type="text"
+                id="address-input"
+                class="address-input"
+                placeholder="e.g., 1600 Amphitheatre Pkwy, Mountain View, CA 94043"
+                autocomplete="street-address"
+              />
+              <button type="submit" id="btn-lookup-address" class="btn btn-primary">
+                Look Up
+              </button>
+            </div>
+          </form>
+
+          <div class="address-helper-row">
+            <div class="sample-chips">
+              <span class="muted-label">Try an example:</span>
+              <button type="button" class="chip-btn" data-sample="1600 Amphitheatre Pkwy, Mountain View, CA 94043">Mountain View, CA</button>
+              <button type="button" class="chip-btn" data-sample="1100 Congress Ave, Austin, TX 78701">Austin, TX</button>
+              <button type="button" class="chip-btn" data-sample="350 Fifth Ave, New York, NY 10118">New York, NY</button>
+              <button type="button" class="chip-btn" data-sample="1600 Pennsylvania Ave NW, Washington, DC 20500">Washington, DC</button>
+            </div>
+            <button type="button" id="btn-toggle-manual" class="link-btn">Or pick State & District manually</button>
+          </div>
+
+          <!-- Manual State/District Fallback -->
+          <div id="manual-picker" class="manual-picker hidden">
+            <div class="manual-grid">
+              <label class="field-label">
+                State / Territory
+                <select id="manual-state-select" class="select-input"></select>
+              </label>
+              <label class="field-label">
+                Congressional District
+                <select id="manual-district-select" class="select-input"></select>
+              </label>
+              <div class="manual-action">
+                <button type="button" id="btn-apply-manual" class="btn btn-secondary">Apply Location</button>
+              </div>
+            </div>
+          </div>
+
+          <div id="address-feedback" class="address-feedback hidden" role="status"></div>
+
+          <p class="privacy-note">
+            🔒 No account needed. Your address is sent only to the U.S. Census Bureau Geocoder (with OpenStreetMap fallback) and saved locally in your browser.
+          </p>
+        </div>
+
+        <!-- Resolved Officials Profile Grid -->
+        <div id="officials-summary" class="officials-summary hidden">
+          <div class="officials-meta-bar">
+            <span id="matched-address-text" class="matched-address"></span>
+            <span id="officials-freshness" class="freshness-badge"></span>
+          </div>
+          <div class="officials-grid" id="officials-grid"></div>
+        </div>
+      </section>
+
+      <!-- Mode Tabs + Quick Stats -->
+      <section class="workspace-bar">
+        <nav class="mode-tabs" role="tablist" aria-label="Study Modes">
+          <button class="mode-tab active" role="tab" aria-selected="true" data-mode="cards" id="tab-cards">
+            <span class="tab-icon">🗂️</span>
+            <span>Card Notes</span>
+          </button>
+          <button class="mode-tab" role="tab" aria-selected="false" data-mode="mc" id="tab-mc">
+            <span class="tab-icon">☑️</span>
+            <span>Multiple Choice</span>
+          </button>
+          <button class="mode-tab" role="tab" aria-selected="false" data-mode="type" id="tab-type">
+            <span class="tab-icon">⌨️</span>
+            <span>Type Your Answer</span>
+          </button>
+        </nav>
+
+        <div class="progress-summary" id="progress-summary">
+          <div class="progress-stat">
+            <span class="stat-label">Mastered</span>
+            <strong id="stat-mastered">0 / 128</strong>
+          </div>
+          <div class="progress-bar-track" aria-hidden="true">
+            <div class="progress-bar-fill" id="progress-bar-fill" style="width: 0%"></div>
+          </div>
+          <div class="progress-stat">
+            <span class="stat-label">Accuracy</span>
+            <strong id="stat-accuracy">—</strong>
+          </div>
+        </div>
+      </section>
+
+      <!-- Shared Filters Bar -->
+      <section class="filters-bar" id="filters-bar">
+        <div class="filter-group">
+          <label class="inline-filter">
+            <span>Topic</span>
+            <select id="filter-category" class="select-input select-sm"></select>
+          </label>
+          <label class="inline-filter">
+            <span>Status</span>
+            <select id="filter-status" class="select-input select-sm">
+              <option value="all">All Questions</option>
+              <option value="unmastered">Needs Practice</option>
+              <option value="review">Marked for Review</option>
+              <option value="mastered">Mastered</option>
+              <option value="bookmarked">Bookmarked ☆</option>
+            </select>
+          </label>
+          <div class="search-wrap" id="search-wrap">
+            <input type="search" id="filter-search" class="text-input input-sm" placeholder="Search questions or answers..." />
+          </div>
+        </div>
+        <div class="filter-right">
+          <span class="pool-count" id="pool-count">128 questions</span>
+          <button type="button" id="btn-reset-progress" class="link-btn link-danger" title="Reset mastery progress for this test version">Reset Progress</button>
+        </div>
+      </section>
+
+      <!-- ==================== MODE 1: CARD NOTES ==================== -->
+      <section id="panel-cards" class="mode-panel" role="tabpanel">
+        <div class="cards-toolbar">
+          <div class="submode-pills">
+            <button type="button" class="sub-pill active" id="btn-cards-flip-view">Flashcard Deck</button>
+            <button type="button" class="sub-pill" id="btn-cards-list-view">All Notes List</button>
+          </div>
+          <div class="cards-actions" id="deck-actions">
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-shuffle-cards" title="Shuffle deck">🔀 Shuffle</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-autospeak" aria-pressed="false" title="Automatically read each question aloud">🔊 Auto-Read: Off</button>
+          </div>
+        </div>
+
+        <!-- Flashcard Deck View -->
+        <div id="flashcard-deck-view" class="flashcard-deck-view">
+          <div class="deck-progress-row">
+            <span id="card-counter" class="deck-counter">Card 1 of 128</span>
+            <div class="deck-status-badges" id="card-badges"></div>
+          </div>
+
+          <div class="flashcard-stage">
+            <div class="flashcard" id="flashcard" tabindex="0" role="button" aria-label="Flip flashcard">
+              <div class="flashcard-face flashcard-front">
+                <div class="card-top-row">
+                  <span class="card-qnum" id="fc-qnum">Question #1</span>
+                  <div class="card-top-tools">
+                    <button type="button" class="card-icon-btn" id="fc-speak-btn" title="Read question aloud (A)" aria-label="Read question aloud">🔊</button>
+                    <button type="button" class="card-icon-btn" id="fc-bookmark-btn" title="Bookmark question (B)" aria-label="Bookmark question">☆</button>
+                  </div>
+                </div>
+                <div class="card-category-label" id="fc-category"></div>
+                <h3 class="card-question-text" id="fc-question">Loading...</h3>
+                <div class="card-requirement-pill" id="fc-requirement"></div>
+                <div class="card-flip-hint">Click card or press <kbd>Space</kbd> to reveal official answers</div>
+              </div>
+
+              <div class="flashcard-face flashcard-back">
+                <div class="card-top-row">
+                  <span class="card-qnum" id="fc-qnum-back">Official USCIS Answer</span>
+                  <div class="card-top-tools">
+                    <button type="button" class="card-icon-btn" id="fc-speak-ans-btn" title="Read answers aloud" aria-label="Read answers aloud">🔊</button>
+                  </div>
+                </div>
+                <div class="card-back-question" id="fc-question-back"></div>
+                <ul class="official-answers-list" id="fc-answers-list"></ul>
+                <div class="card-note-box hidden" id="fc-note-box"></div>
+                <div class="card-flip-hint">Click card or press <kbd>Space</kbd> to flip back</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="deck-controls">
+            <button type="button" class="btn btn-secondary" id="btn-prev-card">← Previous</button>
+            <div class="deck-mark-group">
+              <button type="button" class="btn btn-review" id="btn-mark-review">Needs Review</button>
+              <button type="button" class="btn btn-master" id="btn-mark-mastered">✓ Mastered</button>
+            </div>
+            <button type="button" class="btn btn-primary" id="btn-next-card">Next →</button>
+          </div>
+          <p class="shortcuts-hint">
+            Keyboard shortcuts: <kbd>Space</kbd> Flip · <kbd>←</kbd> <kbd>→</kbd> Navigate · <kbd>M</kbd> Mastered · <kbd>R</kbd> Review · <kbd>A</kbd> Speak
+          </p>
+        </div>
+
+        <!-- All Card Notes Grid/List View -->
+        <div id="all-notes-view" class="all-notes-view hidden"></div>
+      </section>
+
+      <!-- ==================== MODE 2: MULTIPLE CHOICE ==================== -->
+      <section id="panel-mc" class="mode-panel hidden" role="tabpanel">
+        <!-- Setup Screen -->
+        <div id="mc-setup" class="quiz-setup-card">
+          <div class="setup-header">
+            <h3>Multiple Choice Practice &amp; Official Exam Simulator</h3>
+            <p id="mc-version-desc"></p>
+          </div>
+
+          <div class="setup-mode-grid">
+            <div class="setup-option-card">
+              <div class="option-badge badge-crimson">Realistic Interview</div>
+              <h4>Official USCIS Simulation</h4>
+              <p id="mc-sim-desc">Up to 20 random questions from the full bank. Stops automatically when you pass (12 right) or miss 9.</p>
+              <button type="button" class="btn btn-primary btn-full" id="btn-start-mc-sim">Start Official Simulation</button>
+            </div>
+
+            <div class="setup-option-card">
+              <div class="option-badge badge-navy">Custom Practice</div>
+              <h4>Filtered Practice Quiz</h4>
+              <p>Uses your active topic, status, and 65/20 filters above.</p>
+              <div class="count-selector">
+                <button type="button" class="btn btn-secondary btn-sm mc-practice-start" data-count="10">10 Questions</button>
+                <button type="button" class="btn btn-secondary btn-sm mc-practice-start" data-count="20">20 Questions</button>
+                <button type="button" class="btn btn-secondary btn-sm mc-practice-start" data-count="all">All Filtered</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Active MC Quiz -->
+        <div id="mc-active" class="quiz-active-card hidden">
+          <div class="quiz-top-meta">
+            <div>
+              <span class="quiz-badge" id="mc-mode-badge">Practice Quiz</span>
+              <span class="quiz-progress-text" id="mc-progress-text">Question 1 of 10</span>
+            </div>
+            <div class="quiz-score-pills">
+              <span class="score-pill pill-correct">✓ <span id="mc-correct-count">0</span></span>
+              <span class="score-pill pill-wrong">✕ <span id="mc-wrong-count">0</span></span>
+              <button type="button" class="btn btn-ghost btn-sm" id="btn-quit-mc">Exit</button>
+            </div>
+          </div>
+
+          <div class="quiz-progress-track">
+            <div class="quiz-progress-fill" id="mc-progress-fill"></div>
+          </div>
+
+          <div class="quiz-question-box">
+            <div class="quiz-q-header">
+              <span class="card-qnum" id="mc-qnum">Question #1</span>
+              <button type="button" class="card-icon-btn" id="mc-speak-btn" title="Read question aloud">🔊</button>
+            </div>
+            <h3 class="quiz-question-text" id="mc-question-text"></h3>
+            <p class="quiz-q-note hidden" id="mc-q-note"></p>
+          </div>
+
+          <div class="mc-options-list" id="mc-options-list"></div>
+
+          <div id="mc-feedback-box" class="quiz-feedback-box hidden">
+            <div class="feedback-title" id="mc-feedback-title"></div>
+            <div class="feedback-official">
+              <strong>All official USCIS accepted answers:</strong>
+              <ul id="mc-official-list"></ul>
+            </div>
+            <div class="feedback-actions">
+              <button type="button" class="btn btn-primary" id="btn-mc-next">Next Question →</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- MC Summary -->
+        <div id="mc-summary" class="quiz-summary-card hidden"></div>
+      </section>
+
+      <!-- ==================== MODE 3: TYPE YOUR ANSWER ==================== -->
+      <section id="panel-type" class="mode-panel hidden" role="tabpanel">
+        <!-- Setup Screen -->
+        <div id="type-setup" class="quiz-setup-card">
+          <div class="setup-header">
+            <h3>Type Your Answer — Active Recall Practice</h3>
+            <p>The real USCIS civics exam has no multiple-choice options. Practice recalling answers from memory with smart USCIS grading (accepts synonyms, partial official names, and minor typos).</p>
+          </div>
+
+          <div class="setup-mode-grid">
+            <div class="setup-option-card">
+              <div class="option-badge badge-crimson">Realistic Recall</div>
+              <h4>Official USCIS Simulation</h4>
+              <p id="type-sim-desc">Up to 20 random questions from the full bank. Stops automatically when you pass (12 right) or miss 9.</p>
+              <button type="button" class="btn btn-primary btn-full" id="btn-start-type-sim">Start Oral/Typed Simulation</button>
+            </div>
+
+            <div class="setup-option-card">
+              <div class="option-badge badge-navy">Custom Drill</div>
+              <h4>Filtered Typing Drill</h4>
+              <p>Practice questions matching your active Topic, Status, and 65/20 filters.</p>
+              <div class="count-selector">
+                <button type="button" class="btn btn-secondary btn-sm type-practice-start" data-count="10">10 Questions</button>
+                <button type="button" class="btn btn-secondary btn-sm type-practice-start" data-count="20">20 Questions</button>
+                <button type="button" class="btn btn-secondary btn-sm type-practice-start" data-count="all">All Filtered</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Active Type-Answer Session -->
+        <div id="type-active" class="quiz-active-card hidden">
+          <div class="quiz-top-meta">
+            <div>
+              <span class="quiz-badge" id="type-mode-badge">Typing Drill</span>
+              <span class="quiz-progress-text" id="type-progress-text">Question 1 of 10</span>
+            </div>
+            <div class="quiz-score-pills">
+              <span class="score-pill pill-correct">✓ <span id="type-correct-count">0</span></span>
+              <span class="score-pill pill-wrong">✕ <span id="type-wrong-count">0</span></span>
+              <button type="button" class="btn btn-ghost btn-sm" id="btn-quit-type">Exit</button>
+            </div>
+          </div>
+
+          <div class="quiz-progress-track">
+            <div class="quiz-progress-fill" id="type-progress-fill"></div>
+          </div>
+
+          <div class="quiz-question-box">
+            <div class="quiz-q-header">
+              <span class="card-qnum" id="type-qnum">Question #1</span>
+              <div class="card-top-tools">
+                <button type="button" class="card-icon-btn" id="type-speak-btn" title="Read question aloud">🔊</button>
+                <button type="button" class="btn btn-ghost btn-sm" id="btn-type-hint">💡 Hint</button>
+              </div>
+            </div>
+            <h3 class="quiz-question-text" id="type-question-text"></h3>
+            <div class="type-req-hint" id="type-req-hint"></div>
+            <div class="hint-banner hidden" id="type-hint-banner"></div>
+          </div>
+
+          <form id="type-answer-form" class="type-answer-form" novalidate>
+            <div class="type-input-wrap">
+              <textarea
+                id="type-answer-input"
+                class="type-answer-input"
+                rows="2"
+                placeholder="Type your answer here..."
+                autocomplete="off"
+                spellcheck="true"
+              ></textarea>
+              <button type="button" id="btn-dictate" class="mic-btn hidden" title="Speak your answer (Voice Input)" aria-label="Voice input">
+                🎤
+              </button>
+            </div>
+            <div class="type-submit-row">
+              <button type="submit" id="btn-check-answer" class="btn btn-primary">Check Answer</button>
+              <button type="button" id="btn-skip-type" class="btn btn-ghost">Show Answer / Skip</button>
+            </div>
+          </form>
+
+          <div id="type-feedback-box" class="quiz-feedback-box hidden">
+            <div class="feedback-title" id="type-feedback-title"></div>
+            <p class="feedback-message" id="type-feedback-msg"></p>
+            <div class="feedback-official">
+              <strong>Official USCIS accepted answers:</strong>
+              <ul id="type-official-list"></ul>
+            </div>
+            <div class="feedback-actions">
+              <button type="button" class="btn btn-secondary hidden" id="btn-override-correct">✓ Count as Correct (Same Meaning)</button>
+              <button type="button" class="btn btn-primary" id="btn-type-next">Next Question →</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Type Summary -->
+        <div id="type-summary" class="quiz-summary-card hidden"></div>
+      </section>
+    </main>
+
+    <!-- Footer -->
+    <footer class="app-footer">
+      <div class="container footer-inner">
+        <p>
+          Questions sourced verbatim from official USCIS study guides (<strong>2025 M-1778</strong> &amp; <strong>2008 100q</strong>).
+          Always verify current officeholders at
+          <a href="https://www.uscis.gov/citizenship/testupdates" target="_blank" rel="noopener noreferrer">uscis.gov/citizenship/testupdates</a>
+          before your interview.
+        </p>
+        <p class="footer-sub">CivicPath · Open-source static web app · Progress &amp; address stay on your device</p>
+      </div>
+    </footer>
+  </div>
+
+  <!-- Custom Official Overrides Modal -->
+  <div id="overrides-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="overrides-modal-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="overrides-modal-title">Customize Elected Officials</h3>
+        <button type="button" class="icon-btn" id="btn-close-overrides" aria-label="Close modal">✕</button>
+      </div>
+      <p class="modal-desc">
+        Leave any field blank to use the automatic value from your address and live Congress data. Use this if an election or appointment just occurred.
+      </p>
+      <form id="overrides-form" class="overrides-form">
+        <div class="override-grid">
+          <label class="field-label">
+            Your U.S. Senators (comma-separated)
+            <input type="text" id="ov-senators" class="text-input" placeholder="Auto from address" />
+          </label>
+          <label class="field-label">
+            Your U.S. Representative
+            <input type="text" id="ov-representative" class="text-input" placeholder="Auto from address" />
+          </label>
+          <label class="field-label">
+            Your State Governor
+            <input type="text" id="ov-governor" class="text-input" placeholder="Auto from address" />
+          </label>
+          <label class="field-label">
+            President of the United States
+            <input type="text" id="ov-president" class="text-input" placeholder="Auto" />
+          </label>
+          <label class="field-label">
+            Vice President
+            <input type="text" id="ov-vp" class="text-input" placeholder="Auto" />
+          </label>
+          <label class="field-label">
+            Speaker of the House
+            <input type="text" id="ov-speaker" class="text-input" placeholder="Auto" />
+          </label>
+          <label class="field-label">
+            Chief Justice of the United States
+            <input type="text" id="ov-cj" class="text-input" placeholder="Auto" />
+          </label>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-ghost" id="btn-clear-overrides">Reset to Automatic</button>
+          <button type="submit" class="btn btn-primary">Save Changes</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>
