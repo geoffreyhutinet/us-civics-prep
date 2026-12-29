@@ -510,8 +510,11 @@
 
           <div class="oral-settings-grid">
             <label class="field-label">
-              Officer Voice
-              <select id="oral-voice-select" class="select-input"></select>
+              Officer Voice (Applies Across App)
+              <div style="display:flex;gap:8px;align-items:center">
+                <select id="oral-voice-select" class="select-input" style="flex:1;min-width:0"></select>
+                <button type="button" id="btn-preview-voice" class="btn btn-secondary btn-sm" title="Hear a sample of this voice">▶ Preview</button>
+              </div>
             </label>
             <label class="field-label">
               Speaking Pace
@@ -522,6 +525,10 @@
               </select>
             </label>
           </div>
+
+          <p id="oral-voice-tip" class="privacy-note hidden" style="margin: -6px 0 14px;">
+            💡 Tip: For the most realistic human voices, open CivicPath in <strong>Microsoft Edge</strong> (includes free Microsoft Natural neural voices like Ava &amp; Andrew) or <strong>Google Chrome</strong> (Google US English).
+          </p>
 
           <div class="oral-toggles-row">
             <label class="checkbox-pill">

@@ -27,6 +27,7 @@ import { gradeTypedAnswer } from './answerMatcher.js';
 import {
   speakText,
   stopSpeaking,
+  setGlobalVoicePrefs,
   isDictationSupported,
   startDictation,
   stopDictation
@@ -125,9 +126,18 @@ function getFilteredQuestions() {
 // ==================== Initialization ====================
 async function init() {
   applyTheme();
+  setGlobalVoicePrefs({
+    voiceURI: appState.voiceURI || '',
+    rate: appState.speechRate || 0.96
+  });
 
   oralController = createOralInterviewController({
     getAppState: () => appState,
+    onSaveVoicePrefs: ({ voiceURI, rate }) => {
+      appState.voiceURI = voiceURI;
+      appState.speechRate = rate;
+      saveState(appState);
+    },
     getBank: () => getCurrentBank(),
     getAllResolvedQuestions,
     getSimFormat,

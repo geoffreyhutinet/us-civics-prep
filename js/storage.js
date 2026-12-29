@@ -12,6 +12,8 @@ const DEFAULT_STATE = {
   only6520: false,
   theme: 'light',
   autoSpeak: false,
+  voiceURI: '',
+  speechRate: 0.96,
   location: null,
   // location shape:
   // {

@@ -15,6 +15,9 @@ import {
   isSpeechSupported,
   isDictationSupported,
   getEnglishVoices,
+  getVoiceQualityTag,
+  hasHighQualityVoice,
+  setGlobalVoicePrefs,
   speakText,
   stopSpeaking,
   startDictation,
@@ -62,6 +65,7 @@ function isRepeatCommand(text) {
 
 export function createOralInterviewController({
   getAppState,
+  onSaveVoicePrefs,
   getBank,
   getAllResolvedQuestions,
   getSimFormat,
@@ -84,22 +88,44 @@ export function createOralInterviewController({
   function populateVoicePicker() {
     const sel = $('oral-voice-select');
     if (!sel) return;
+    const state = getAppState();
     const voices = getEnglishVoices();
-    const prev = sel.value;
+    const savedURI = state?.voiceURI || sel.value || '';
+
     if (voices.length === 0) {
       sel.innerHTML = '<option value="">Default Browser Voice</option>';
       return;
     }
+
+    const bestLabel = `${voices[0].name} [${getVoiceQualityTag(voices[0])}]`;
     sel.innerHTML =
-      '<option value="">Auto (Best U.S. English Voice)</option>' +
+      `<option value="">Auto Best — ${escapeHtml(bestLabel)}</option>` +
       voices
-        .map(
-          (v) =>
-            `<option value="${escapeHtml(v.voiceURI)}">${escapeHtml(v.name)} (${escapeHtml(v.lang)})</option>`
-        )
+        .map((v) => {
+          const tag = getVoiceQualityTag(v);
+          return `<option value="${escapeHtml(v.voiceURI)}">[${tag}] ${escapeHtml(v.name)} (${escapeHtml(v.lang)})</option>`;
+        })
         .join('');
-    if (prev && [...sel.options].some((o) => o.value === prev)) {
-      sel.value = prev;
+
+    if (savedURI && [...sel.options].some((o) => o.value === savedURI)) {
+      sel.value = savedURI;
+    }
+
+    if (state?.speechRate && $('oral-rate-select')) {
+      const rateStr = String(state.speechRate);
+      if ([...$('oral-rate-select').options].some((o) => o.value === rateStr)) {
+        $('oral-rate-select').value = rateStr;
+      }
+    }
+
+    setGlobalVoicePrefs({
+      voiceURI: sel.value,
+      rate: parseFloat($('oral-rate-select')?.value || '0.96')
+    });
+
+    const tip = $('oral-voice-tip');
+    if (tip) {
+      tip.classList.toggle('hidden', hasHighQualityVoice());
     }
   }
 
@@ -279,23 +305,49 @@ export function createOralInterviewController({
     stopSpeaking();
 
     const q = session.questions[session.index];
-    const pauseWindow = (q?.requiredCount || 1) > 1 ? 2500 : 1750;
+    const isMulti = (q?.requiredCount || 1) > 1;
+    const micBtn = $('btn-oral-mic');
 
     const started = startDictation({
-      silenceMs: pauseWindow,
+      multiPart: isMulti,
+      silenceMs: isMulti ? 2200 : 1400,
       maxRetriesOnNoSpeech: 1,
-      onStart: () => {
-        setAvatarState('listening', 'Listening... Speak your answer (tap Done when finished)');
-        $('btn-oral-mic').classList.add('recording');
-        $('btn-oral-mic').textContent = '✓ Done Speaking';
-        $('oral-transcript-text').textContent = 'Listening...';
+      onStateChange: (st, msg) => {
+        if (st === 'starting') {
+          micBtn.disabled = true;
+          micBtn.classList.remove('recording');
+          micBtn.textContent = '⏳ Starting Mic...';
+          setAvatarState('idle', 'Opening microphone...');
+          $('oral-transcript-text').textContent = 'Opening microphone... wait a moment before speaking.';
+        } else if (st === 'listening') {
+          micBtn.disabled = false;
+          micBtn.classList.add('recording');
+          micBtn.textContent = '✓ Done Speaking';
+          setAvatarState('listening', msg || 'Listening — speak clearly now');
+          if ($('oral-transcript-text').textContent.includes('Opening microphone')) {
+            $('oral-transcript-text').textContent = '🔴 Microphone live — speak your answer now!';
+          }
+        } else if (st === 'hearing') {
+          setAvatarState('listening', 'Hearing your voice...');
+        } else if (st === 'idle') {
+          micBtn.disabled = false;
+          micBtn.classList.remove('recording');
+          micBtn.textContent = '🎙️ Tap to Speak';
+          if (msg && session && !session.answeredCurrent) {
+            setAvatarState('idle', msg);
+          }
+        }
       },
       onTranscript: (text) => {
-        $('oral-transcript-text').textContent = text ? `“${text}”` : 'Listening...';
+        $('oral-transcript-text').textContent = text ? `“${text}”` : '🔴 Microphone live — speak now!';
+        if (text && !$('oral-fallback-input').disabled) {
+          $('oral-fallback-input').value = text;
+        }
       },
       onFinal: (finalText, alternatives) => {
-        $('btn-oral-mic').classList.remove('recording');
-        $('btn-oral-mic').textContent = '🎙️ Tap to Speak';
+        micBtn.disabled = false;
+        micBtn.classList.remove('recording');
+        micBtn.textContent = '🎙️ Tap to Speak';
 
         if (!session || session.answeredCurrent) return;
 
@@ -307,16 +359,18 @@ export function createOralInterviewController({
         evaluateSpokenOrTypedAnswer(finalText, alternatives, false);
       },
       onError: (msg) => {
-        $('btn-oral-mic').classList.remove('recording');
-        $('btn-oral-mic').textContent = '🎙️ Tap to Speak';
+        micBtn.disabled = false;
+        micBtn.classList.remove('recording');
+        micBtn.textContent = '🎙️ Tap to Speak';
         setAvatarState('idle', msg);
         $('oral-transcript-text').textContent = msg;
       },
       onEnd: () => {
-        $('btn-oral-mic').classList.remove('recording');
-        $('btn-oral-mic').textContent = '🎙️ Tap to Speak';
+        micBtn.disabled = false;
+        micBtn.classList.remove('recording');
+        micBtn.textContent = '🎙️ Tap to Speak';
         if (session && !session.answeredCurrent) {
-          setAvatarState('idle', 'Tap the microphone to speak, or type your answer below.');
+          setAvatarState('idle', 'Tap the microphone to speak, or press Submit if your answer is below.');
         }
       }
     });
@@ -605,7 +659,27 @@ export function createOralInterviewController({
     if (isSpeechSupported()) {
       populateVoicePicker();
       window.speechSynthesis.addEventListener?.('voiceschanged', populateVoicePicker);
+      // Chrome/Edge sometimes populate voices shortly after initial script run
+      setTimeout(populateVoicePicker, 500);
     }
+
+    const syncVoicePrefs = () => {
+      const voiceURI = $('oral-voice-select')?.value || '';
+      const rate = parseFloat($('oral-rate-select')?.value || '0.96');
+      setGlobalVoicePrefs({ voiceURI, rate });
+      onSaveVoicePrefs?.({ voiceURI, rate });
+    };
+
+    $('oral-voice-select')?.addEventListener('change', syncVoicePrefs);
+    $('oral-rate-select')?.addEventListener('change', syncVoicePrefs);
+
+    $('btn-preview-voice')?.addEventListener('click', () => {
+      syncVoicePrefs();
+      speakText(
+        'Welcome to your U.S. citizenship interview. What is the supreme law of the land?',
+        getVoiceSettings()
+      );
+    });
 
     $('btn-start-oral').addEventListener('click', startInterview);
     $('btn-quit-oral').addEventListener('click', () => stopSession(true));

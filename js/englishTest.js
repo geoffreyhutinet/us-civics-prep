@@ -359,20 +359,41 @@ export function createEnglishTestController({ onRecordStat }) {
 
     const sentence = readSession.sentences[readSession.index];
 
+    const micBtn = $('btn-read-mic');
+
     startDictation({
-      silenceMs: 1850,
+      multiPart: false,
+      silenceMs: 1600,
       maxRetriesOnNoSpeech: 1,
-      onStart: () => {
-        $('btn-read-mic').classList.add('recording');
-        $('btn-read-mic').textContent = '✓ Done Reading';
-        $('reading-transcript-box').textContent = 'Listening... Read the sentence aloud, then pause or tap Done Reading.';
+      onStateChange: (st, msg) => {
+        if (st === 'starting') {
+          micBtn.disabled = true;
+          micBtn.classList.remove('recording');
+          micBtn.textContent = '⏳ Starting Mic...';
+          $('reading-transcript-box').textContent = 'Opening microphone... wait a moment before reading.';
+        } else if (st === 'listening') {
+          micBtn.disabled = false;
+          micBtn.classList.add('recording');
+          micBtn.textContent = '✓ Done Reading';
+          $('reading-transcript-box').textContent = '🔴 Microphone live — read the sentence on the tablet now!';
+        } else if (st === 'hearing') {
+          $('reading-transcript-box').textContent = '🔊 Hearing your voice...';
+        } else if (st === 'idle') {
+          micBtn.disabled = false;
+          micBtn.classList.remove('recording');
+          micBtn.textContent = '🎙️ Read Aloud';
+          if (msg && readSession && !readSession.doneCurrent) {
+            $('reading-transcript-box').textContent = msg;
+          }
+        }
       },
       onTranscript: (text) => {
-        $('reading-transcript-box').textContent = text ? `Heard: “${text}”` : 'Listening...';
+        $('reading-transcript-box').textContent = text ? `Heard: “${text}”` : '🔴 Microphone live — read now!';
       },
       onFinal: (finalText, alternatives) => {
-        $('btn-read-mic').classList.remove('recording');
-        $('btn-read-mic').textContent = '🎙️ Read Aloud';
+        micBtn.disabled = false;
+        micBtn.classList.remove('recording');
+        micBtn.textContent = '🎙️ Read Aloud';
 
         if (!readSession || readSession.doneCurrent) return;
 
@@ -401,13 +422,15 @@ export function createEnglishTestController({ onRecordStat }) {
         finishReadingAttempt(best.passed, bestText, best);
       },
       onError: (msg) => {
-        $('btn-read-mic').classList.remove('recording');
-        $('btn-read-mic').textContent = '🎙️ Read Aloud';
+        micBtn.disabled = false;
+        micBtn.classList.remove('recording');
+        micBtn.textContent = '🎙️ Read Aloud';
         $('reading-transcript-box').textContent = msg;
       },
       onEnd: () => {
-        $('btn-read-mic').classList.remove('recording');
-        $('btn-read-mic').textContent = '🎙️ Read Aloud';
+        micBtn.disabled = false;
+        micBtn.classList.remove('recording');
+        micBtn.textContent = '🎙️ Read Aloud';
       }
     });
   }
