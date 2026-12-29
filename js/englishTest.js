@@ -80,9 +80,64 @@ function normalizeWord(w) {
   return normalizeForComparison(w).replace(/\s+/g, '');
 }
 
+const READING_HOMOPHONES = {
+  right: ['write', 'wright', 'rights'],
+  one: ['won', '1'],
+  for: ['four', '4'],
+  to: ['too', 'two', '2'],
+  here: ['hear'],
+  there: ['their', 'theyre'],
+  capital: ['capitol'],
+  states: ['state'],
+  state: ['states'],
+  lives: ['live'],
+  lived: ['live'],
+  elects: ['elect'],
+  meets: ['meet'],
+  senators: ['senator'],
+  citizens: ['citizen'],
+  citizen: ['citizens'],
+  presidents: ['president'],
+  colors: ['color'],
+  us: ['united'],
+  our: ['are', 'hour'],
+  do: ['due', 'dew'],
+  who: ['how'],
+  be: ['bee']
+};
+
+function simpleEditDist(a, b) {
+  if (a === b) return 0;
+  if (!a.length) return b.length;
+  if (!b.length) return a.length;
+  const v0 = new Array(b.length + 1);
+  const v1 = new Array(b.length + 1);
+  for (let i = 0; i <= b.length; i++) v0[i] = i;
+  for (let i = 0; i < a.length; i++) {
+    v1[0] = i + 1;
+    for (let j = 0; j < b.length; j++) {
+      const cost = a[i] === b[j] ? 0 : 1;
+      v1[j + 1] = Math.min(v1[j] + 1, v0[j + 1] + 1, v0[j] + cost);
+    }
+    for (let j = 0; j <= b.length; j++) v0[j] = v1[j];
+  }
+  return v0[b.length];
+}
+
+function readingWordMatches(spokenWord, targetWord) {
+  if (!spokenWord || !targetWord) return false;
+  if (spokenWord === targetWord) return true;
+  if (READING_HOMOPHONES[targetWord]?.includes(spokenWord)) return true;
+  if (spokenWord.length >= 5 && targetWord.length >= 5) {
+    if (simpleEditDist(spokenWord, targetWord) <= 1) return true;
+  }
+  return false;
+}
+
 /**
  * Evaluate spoken reading transcript against target USCIS sentence.
  * Per USCIS reading guidelines: clear meaning without skipping content words passes.
+ * Accounts for common Web Speech homophones ("write" for "right", "won" for "one", etc.).
  */
 function gradeReadingTranscript(transcript, targetSentence) {
   const targetTokens = tokenizeWords(targetSentence);
@@ -99,7 +154,7 @@ function gradeReadingTranscript(transcript, targetSentence) {
     // Look ahead slightly in spokenWords for a match
     let foundAt = -1;
     for (let j = spokenIdx; j < Math.min(spokenWords.length, spokenIdx + 4); j++) {
-      if (spokenWords[j] === cleanTarget) {
+      if (readingWordMatches(spokenWords[j], cleanTarget)) {
         foundAt = j;
         break;
       }
@@ -108,7 +163,7 @@ function gradeReadingTranscript(transcript, targetSentence) {
       wordStates.push({ word: rawWord, matched: true });
       matchedCount += 1;
       spokenIdx = foundAt + 1;
-    } else if (spokenWords.includes(cleanTarget)) {
+    } else if (spokenWords.some((sw) => readingWordMatches(sw, cleanTarget))) {
       wordStates.push({ word: rawWord, matched: true });
       matchedCount += 1;
     } else {
@@ -117,8 +172,8 @@ function gradeReadingTranscript(transcript, targetSentence) {
   }
 
   const ratio = targetTokens.length > 0 ? matchedCount / targetTokens.length : 0;
-  // Pass if >= 80% of words matched (allows minor speech-recognition quirks on short function words)
-  const passed = ratio >= 0.8;
+  // Pass if >= 75% of words matched (tolerant of browser mic drops on short articles)
+  const passed = ratio >= 0.75;
 
   return {
     passed,
@@ -305,10 +360,12 @@ export function createEnglishTestController({ onRecordStat }) {
     const sentence = readSession.sentences[readSession.index];
 
     startDictation({
+      silenceMs: 1850,
+      maxRetriesOnNoSpeech: 1,
       onStart: () => {
         $('btn-read-mic').classList.add('recording');
-        $('btn-read-mic').textContent = '⏹ Stop';
-        $('reading-transcript-box').textContent = 'Listening... Read the sentence aloud now.';
+        $('btn-read-mic').textContent = '✓ Done Reading';
+        $('reading-transcript-box').textContent = 'Listening... Read the sentence aloud, then pause or tap Done Reading.';
       },
       onTranscript: (text) => {
         $('reading-transcript-box').textContent = text ? `Heard: “${text}”` : 'Listening...';
@@ -380,6 +437,7 @@ export function createEnglishTestController({ onRecordStat }) {
       : `Matched ${gradeDetails ? `${gradeDetails.matchedCount} of ${gradeDetails.totalWords}` : 'some'} words. You can listen to the example, retry, or self-verify if the mic misheard you.`;
 
     $('btn-reading-override').classList.toggle('hidden', passed);
+    $('btn-reading-retry').classList.toggle('hidden', passed || !isDictationSupported());
 
     const examEnded =
       readSession.isExam &&
@@ -625,10 +683,21 @@ export function createEnglishTestController({ onRecordStat }) {
     $('btn-read-mic').addEventListener('click', () => {
       if (!readSession || readSession.doneCurrent) return;
       if ($('btn-read-mic').classList.contains('recording')) {
-        stopDictation();
+        stopDictation(true);
       } else {
         beginReadingMic();
       }
+    });
+
+    $('btn-reading-retry').addEventListener('click', () => {
+      if (!readSession || !readSession.doneCurrent) return;
+      const last = readSession.attempts[readSession.attempts.length - 1];
+      if (last && !last.passed) {
+        readSession.attempts.pop();
+      }
+      readSession.doneCurrent = false;
+      renderReadingSentence();
+      beginReadingMic();
     });
 
     $('btn-read-listen-example').addEventListener('click', () => {

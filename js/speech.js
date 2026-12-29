@@ -2,7 +2,9 @@
  * Browser Web Speech API helpers:
  * - getEnglishVoices(): returns available en-US / English voices
  * - speakText(text, opts): Promise-capable speech synthesis with rate, voiceURI, onStart/onEnd
- * - startDictation(opts): speech recognition with interim & final transcript handling
+ * - startDictation(opts): resilient speech recognition with continuous listening,
+ *   silence auto-finish timer (prevents cutting off mid-sentence), manual finish,
+ *   and automatic single retry on initial no-speech.
  */
 
 export function isSpeechSupported() {
@@ -66,13 +68,10 @@ export function speakText(text, opts = {}) {
       resolve(completed);
     };
 
-    utter.onstart = () => opts.onStart?.();
-    utter.onend = () => finish(true);
-    utter.onerror = () => finish(false);
-
-    // Safety fallback in case a browser fails to fire onend
-    const estMs = Math.max(4000, Math.min(25000, text.length * 110));
+    const estMs = Math.max(4000, Math.min(25000, text.length * 115));
     const safety = setTimeout(() => finish(true), estMs);
+
+    utter.onstart = () => opts.onStart?.();
     utter.onend = () => {
       clearTimeout(safety);
       finish(true);
@@ -86,25 +85,55 @@ export function speakText(text, opts = {}) {
   });
 }
 
-let activeRecognition = null;
-
-export function isListeningNow() {
-  return activeRecognition !== null;
+/**
+ * Short cooldown helper to avoid speaker echo bleeding into the microphone right after TTS ends.
+ */
+export function waitMs(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-export function stopDictation() {
-  if (activeRecognition) {
-    const rec = activeRecognition;
-    activeRecognition = null;
-    try {
-      rec.stop();
-    } catch {
-      // ignore
-    }
+let activeSession = null;
+
+export function isListeningNow() {
+  return activeSession !== null;
+}
+
+/**
+ * Stop listening. If deliverCaptured=true (e.g., user tapped "Done Speaking"),
+ * delivers whatever transcript was captured so far instead of discarding it.
+ */
+export function stopDictation(deliverCaptured = false) {
+  if (!activeSession) return;
+  const sess = activeSession;
+  sess.manualCancel = !deliverCaptured;
+  sess.deliverOnStop = deliverCaptured;
+  if (sess.silenceTimer) {
+    clearTimeout(sess.silenceTimer);
+    sess.silenceTimer = null;
+  }
+  activeSession = null;
+  try {
+    sess.rec.stop();
+  } catch {
+    // ignore
   }
 }
 
+/**
+ * Start resilient microphone speech recognition.
+ *
+ * Options:
+ * - silenceMs: wait this many ms after the last speech event before finalizing (default 1700ms)
+ * - maxRetriesOnNoSpeech: auto-restart once if browser fires no-speech before user starts talking
+ * - onTranscript(text, meta)
+ * - onFinal(finalText, alternatives)
+ * - onStart()
+ * - onEnd()
+ * - onError(friendlyMsg, rawCode)
+ */
 export function startDictation({
+  silenceMs = 1700,
+  maxRetriesOnNoSpeech = 1,
   onTranscript,
   onFinal,
   onStart,
@@ -116,78 +145,163 @@ export function startDictation({
     return false;
   }
 
-  stopDictation();
+  stopDictation(false);
   const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
-  const rec = new SpeechRec();
-  rec.lang = 'en-US';
-  rec.interimResults = true;
-  rec.continuous = false;
-  rec.maxAlternatives = 3;
-  activeRecognition = rec;
 
-  let finalText = '';
-  let latestTranscript = '';
-  let ended = false;
+  let retriesLeft = maxRetriesOnNoSpeech;
 
-  rec.onstart = () => onStart?.();
+  function launchRecognition() {
+    const rec = new SpeechRec();
+    rec.lang = 'en-US';
+    rec.interimResults = true;
+    rec.continuous = true;
+    rec.maxAlternatives = 5;
 
-  rec.onresult = (event) => {
-    let interim = '';
-    let assembledFinal = '';
-    const alternatives = [];
+    const sess = {
+      rec,
+      silenceTimer: null,
+      manualCancel: false,
+      deliverOnStop: false,
+      finalDelivered: false,
+      latestTranscript: '',
+      latestAlternatives: [],
+      heardAnySpeech: false
+    };
+    activeSession = sess;
 
-    for (let i = 0; i < event.results.length; i++) {
-      const res = event.results[i];
-      if (res.isFinal) {
-        assembledFinal += res[0].transcript + ' ';
-        for (let a = 0; a < res.length; a++) {
-          alternatives.push(res[a].transcript.trim());
-        }
-      } else {
-        interim += res[0].transcript;
+    const deliverFinal = () => {
+      if (sess.finalDelivered) return;
+      if (sess.silenceTimer) {
+        clearTimeout(sess.silenceTimer);
+        sess.silenceTimer = null;
       }
+      const text = sess.latestTranscript.trim();
+      if (!text) return;
+      sess.finalDelivered = true;
+      const alts = [...new Set([text, ...sess.latestAlternatives].filter(Boolean))];
+      if (activeSession === sess) activeSession = null;
+      try {
+        rec.stop();
+      } catch {
+        // ignore
+      }
+      onFinal?.(text, alts);
+    };
+
+    const scheduleSilenceFinish = (delay) => {
+      if (sess.silenceTimer) clearTimeout(sess.silenceTimer);
+      sess.silenceTimer = setTimeout(() => {
+        if (sess.latestTranscript.trim()) {
+          deliverFinal();
+        }
+      }, delay);
+    };
+
+    rec.onstart = () => onStart?.();
+
+    rec.onresult = (event) => {
+      sess.heardAnySpeech = true;
+      let finalPieces = [];
+      let interimPieces = [];
+      const altCombinations = new Set();
+
+      for (let i = 0; i < event.results.length; i++) {
+        const res = event.results[i];
+        const top = (res[0]?.transcript || '').trim();
+        if (res.isFinal) {
+          if (top) finalPieces.push(top);
+          for (let a = 0; a < res.length; a++) {
+            const alt = (res[a]?.transcript || '').trim();
+            if (alt) altCombinations.add(alt);
+          }
+        } else if (top) {
+          interimPieces.push(top);
+        }
+      }
+
+      const combinedFinal = finalPieces.join(' ').trim();
+      const combinedInterim = interimPieces.join(' ').trim();
+      const fullText = `${combinedFinal} ${combinedInterim}`.trim();
+
+      sess.latestTranscript = fullText;
+      if (combinedFinal) {
+        altCombinations.add(combinedFinal);
+      }
+      // If multi-segment speech happened, keep full combined text first, plus individual segment alts
+      sess.latestAlternatives = [fullText, combinedFinal, ...altCombinations].filter(Boolean);
+
+      onTranscript?.(fullText, { isFinal: Boolean(combinedFinal && !combinedInterim) });
+
+      // When user finishes a clause (isFinal with no trailing interim), give a comfortable pause
+      // so multi-part answers ("New York, ... Virginia") aren't cut off prematurely.
+      if (combinedFinal && !combinedInterim) {
+        scheduleSilenceFinish(silenceMs);
+      } else if (fullText) {
+        // Still speaking interim words — wait a bit longer before auto-finishing
+        scheduleSilenceFinish(silenceMs + 900);
+      }
+    };
+
+    rec.onerror = (event) => {
+      if (event.error === 'aborted' || sess.manualCancel) return;
+
+      // Auto-retry once silently if browser timed out before user started talking
+      if (event.error === 'no-speech' && !sess.heardAnySpeech && retriesLeft > 0) {
+        retriesLeft -= 1;
+        sess.retrying = true;
+        return;
+      }
+
+      // If we already heard speech and then got a trailing no-speech/network hiccup, deliver what we heard!
+      if (sess.latestTranscript.trim()) {
+        deliverFinal();
+        return;
+      }
+
+      const friendly =
+        event.error === 'not-allowed' || event.error === 'service-not-allowed'
+          ? 'Microphone access was blocked. Allow microphone permission in your browser address bar, or type your answer below.'
+          : event.error === 'no-speech'
+            ? 'No speech was detected. Move closer to your mic and tap Speak to try again.'
+            : event.error === 'audio-capture'
+              ? 'No microphone was found. Check your system audio input or type your answer below.'
+              : `Voice input error (${event.error}). Tap Speak to retry or type your answer below.`;
+      onError?.(friendly, event.error);
+    };
+
+    rec.onend = () => {
+      if (sess.silenceTimer) {
+        clearTimeout(sess.silenceTimer);
+        sess.silenceTimer = null;
+      }
+
+      if (sess.retrying && !sess.manualCancel) {
+        if (activeSession === sess) activeSession = null;
+        setTimeout(() => launchRecognition(), 150);
+        return;
+      }
+
+      if (activeSession === sess) activeSession = null;
+
+      if (!sess.finalDelivered && !sess.manualCancel && sess.latestTranscript.trim()) {
+        sess.finalDelivered = true;
+        const text = sess.latestTranscript.trim();
+        const alts = [...new Set([text, ...sess.latestAlternatives].filter(Boolean))];
+        onFinal?.(text, alts);
+      }
+
+      onEnd?.();
+    };
+
+    try {
+      rec.start();
+      return true;
+    } catch {
+      if (activeSession === sess) activeSession = null;
+      onError?.('Could not start the microphone. Please check browser permissions.');
+      return false;
     }
-
-    finalText = assembledFinal.trim();
-    latestTranscript = `${finalText} ${interim}`.trim();
-    onTranscript?.(latestTranscript, { isFinal: Boolean(finalText && !interim) });
-
-    if (finalText && !interim) {
-      rec.__finalDelivered = true;
-      onFinal?.(finalText, alternatives);
-    }
-  };
-
-  rec.onerror = (event) => {
-    if (event.error === 'aborted') return;
-    const friendly =
-      event.error === 'not-allowed'
-        ? 'Microphone access was blocked. Allow microphone permission in your browser bar, or type your answer below.'
-        : event.error === 'no-speech'
-          ? 'No speech was detected. Tap the microphone to try again.'
-          : `Voice input error (${event.error}). You can try again or type your answer.`;
-    onError?.(friendly, event.error);
-  };
-
-  rec.onend = () => {
-    if (ended) return;
-    ended = true;
-    const wasActive = activeRecognition === rec;
-    if (wasActive) activeRecognition = null;
-    // If browser ended without flagging isFinal, deliver whatever transcript we captured
-    if (!rec.__finalDelivered && latestTranscript) {
-      rec.__finalDelivered = true;
-      onFinal?.(latestTranscript, [latestTranscript]);
-    }
-    onEnd?.();
-  };
-
-  try {
-    rec.start();
-    return true;
-  } catch {
-    activeRecognition = null;
-    onError?.('Could not start the microphone. Please check browser permissions.');
-    return false;
   }
+
+  return launchRecognition();
 }

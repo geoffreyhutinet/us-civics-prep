@@ -1704,14 +1704,19 @@ function bindEvents() {
   $('btn-dictate').addEventListener('click', () => {
     const btn = $('btn-dictate');
     if (btn.classList.contains('recording')) {
-      stopDictation();
+      stopDictation(true);
       btn.classList.remove('recording');
       return;
     }
     startDictation({
+      silenceMs: 2200,
+      maxRetriesOnNoSpeech: 1,
       onStart: () => btn.classList.add('recording'),
       onTranscript: (text) => {
         $('type-answer-input').value = text;
+      },
+      onFinal: (text) => {
+        if (text) $('type-answer-input').value = text;
       },
       onEnd: () => btn.classList.remove('recording'),
       onError: () => btn.classList.remove('recording')

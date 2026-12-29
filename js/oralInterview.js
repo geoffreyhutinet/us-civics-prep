@@ -18,7 +18,8 @@ import {
   speakText,
   stopSpeaking,
   startDictation,
-  stopDictation
+  stopDictation,
+  waitMs
 } from './speech.js';
 import { gradeTypedAnswer } from './answerMatcher.js';
 
@@ -243,6 +244,7 @@ export function createOralInterviewController({
 
     $('oral-feedback-box').classList.add('hidden');
     $('btn-oral-override').classList.add('hidden');
+    $('btn-oral-retry').classList.add('hidden');
     $('oral-transcript-text').textContent = 'Waiting for officer to finish speaking...';
     $('oral-fallback-input').value = '';
     $('oral-fallback-input').disabled = false;
@@ -259,6 +261,9 @@ export function createOralInterviewController({
       rate: session.settings.rate
     });
 
+    // Brief cooldown so laptop speaker echo dies down before opening the mic
+    await waitMs(420);
+
     if (!session || session.aborted || session.answeredCurrent) return;
 
     if (session.settings.handsFree && isDictationSupported()) {
@@ -273,11 +278,16 @@ export function createOralInterviewController({
     if (!session || session.answeredCurrent) return;
     stopSpeaking();
 
+    const q = session.questions[session.index];
+    const pauseWindow = (q?.requiredCount || 1) > 1 ? 2500 : 1750;
+
     const started = startDictation({
+      silenceMs: pauseWindow,
+      maxRetriesOnNoSpeech: 1,
       onStart: () => {
-        setAvatarState('listening', 'Listening... Speak your answer now');
+        setAvatarState('listening', 'Listening... Speak your answer (tap Done when finished)');
         $('btn-oral-mic').classList.add('recording');
-        $('btn-oral-mic').textContent = '⏹ Stop Listening';
+        $('btn-oral-mic').textContent = '✓ Done Speaking';
         $('oral-transcript-text').textContent = 'Listening...';
       },
       onTranscript: (text) => {
@@ -318,7 +328,7 @@ export function createOralInterviewController({
 
   async function repeatCurrentQuestion() {
     if (!session || session.aborted) return;
-    stopDictation();
+    stopDictation(false);
     const q = session.questions[session.index];
     setAvatarState('speaking', 'Repeating the question...');
     $('oral-transcript-text').textContent = 'Repeating question...';
@@ -326,6 +336,7 @@ export function createOralInterviewController({
       voiceURI: session.settings.voiceURI,
       rate: session.settings.rate
     });
+    await waitMs(420);
     if (!session || session.aborted || session.answeredCurrent) return;
     if (session.settings.handsFree && isDictationSupported()) {
       beginListening();
@@ -406,6 +417,7 @@ export function createOralInterviewController({
       .join('');
 
     $('btn-oral-override').classList.toggle('hidden', bestGrade.isCorrect || skipped);
+    $('btn-oral-retry').classList.toggle('hidden', bestGrade.isCorrect || skipped || !isDictationSupported());
 
     const earlyPass = session.correct >= session.fmt.passingScore;
     const earlyFail = session.wrong >= session.fmt.maxWrong;
@@ -442,6 +454,27 @@ export function createOralInterviewController({
     }
   }
 
+  function retryCurrentVoice() {
+    if (!session || !session.answeredCurrent) return;
+    stopSpeaking();
+    clearTimers();
+    const last = session.results[session.results.length - 1];
+    if (last && !last.isCorrect) {
+      session.results.pop();
+      session.wrong = Math.max(0, session.wrong - 1);
+    }
+    session.answeredCurrent = false;
+    updateScoreHeader();
+    updateBlindVisibility();
+    $('oral-feedback-box').classList.add('hidden');
+    $('btn-oral-override').classList.add('hidden');
+    $('btn-oral-retry').classList.add('hidden');
+    $('oral-fallback-input').disabled = false;
+    $('btn-oral-submit-text').disabled = false;
+    $('btn-oral-skip').disabled = false;
+    beginListening();
+  }
+
   function overrideCurrentAsCorrect() {
     if (!session || !session.answeredCurrent) return;
     const last = session.results[session.results.length - 1];
@@ -459,6 +492,7 @@ export function createOralInterviewController({
     $('oral-feedback-title').textContent = '✓ Counted as Correct (Voice Self-Check)';
     $('oral-feedback-msg').textContent = 'Updated — counted as correct.';
     $('btn-oral-override').classList.add('hidden');
+    $('btn-oral-retry').classList.add('hidden');
 
     const earlyPass = session.correct >= session.fmt.passingScore;
     const isLast = session.index === session.questions.length - 1;
@@ -580,11 +614,14 @@ export function createOralInterviewController({
     $('btn-oral-mic').addEventListener('click', () => {
       if (!session || session.answeredCurrent) return;
       if ($('btn-oral-mic').classList.contains('recording')) {
-        stopDictation();
+        // Submit whatever was heard so far instead of discarding it!
+        stopDictation(true);
       } else {
         beginListening();
       }
     });
+
+    $('btn-oral-retry').addEventListener('click', retryCurrentVoice);
 
     $('oral-blind-active-toggle').addEventListener('change', (e) => {
       if (!session) return;
