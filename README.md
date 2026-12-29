@@ -1,6 +1,8 @@
 # CivicPath — U.S. Citizenship Civics Test Prep
 
-A free, zero-API-key, open-source web app to help naturalization applicants prepare for the **U.S. Citizenship Civics Test** — directly from GitHub Pages.
+👉 **[Open the Live App on GitHub Pages](https://geoffreyhutinet.github.io/us-civics-prep/)**
+
+A free, zero-API-key, open-source web app to help naturalization applicants prepare for the **U.S. Citizenship Civics, Reading, and Writing Tests** — directly from GitHub Pages.
 
 ## Features
 
