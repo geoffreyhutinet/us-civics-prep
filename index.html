@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Source+Serif+4:opsz,wght@8..60,600;8..60,700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css?v=3" />
+  <link rel="stylesheet" href="./styles.css?v=4" />
 </head>
 <body>
   <div class="app-shell">
@@ -599,6 +599,12 @@
           <!-- Voice Action Controls -->
           <div class="oral-controls-panel">
             <div class="oral-transcript-box" id="oral-transcript-text">Ready for your answer.</div>
+            <div class="mic-level-wrap hidden" id="oral-mic-meter" aria-hidden="true">
+              <span class="mic-level-label">Mic Level</span>
+              <div class="mic-level-track">
+                <div class="mic-level-fill" id="oral-mic-meter-fill" style="width: 0%"></div>
+              </div>
+            </div>
             <div class="oral-voice-buttons">
               <button type="button" class="btn btn-primary btn-mic-main" id="btn-oral-mic">🎙️ Tap to Speak</button>
               <button type="button" class="btn btn-secondary" id="btn-oral-repeat">🔊 Repeat Question</button>
@@ -692,6 +698,12 @@
           </div>
 
           <div class="oral-transcript-box" id="reading-transcript-box"></div>
+          <div class="mic-level-wrap hidden" id="reading-mic-meter" aria-hidden="true" style="margin-top:8px">
+            <span class="mic-level-label">Mic Level</span>
+            <div class="mic-level-track">
+              <div class="mic-level-fill" id="reading-mic-meter-fill" style="width: 0%"></div>
+            </div>
+          </div>
 
           <div class="oral-voice-buttons" style="margin-top:12px">
             <button type="button" class="btn btn-primary btn-mic-main" id="btn-read-mic">🎙️ Read Aloud</button>
@@ -872,6 +884,6 @@
     </div>
   </div>
 
-  <script type="module" src="./js/app.js?v=3"></script>
+  <script type="module" src="./js/app.js?v=4"></script>
 </body>
 </html>

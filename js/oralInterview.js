@@ -24,9 +24,12 @@ import {
   stopSpeaking,
   startDictation,
   stopDictation,
+  acquirePersistentMic,
+  releasePersistentMic,
+  ensureWhisperPipeline,
   waitMs
-} from './speech.js?v=3';
-import { gradeTypedAnswer } from './answerMatcher.js?v=3';
+} from './speech.js?v=4';
+import { gradeTypedAnswer } from './answerMatcher.js?v=4';
 
 function escapeHtml(str) {
   return String(str ?? '')
@@ -79,12 +82,21 @@ export function createOralInterviewController({
 
   let session = null;
   let autoAdvanceTimer = null;
+  let turnCounter = 0;
 
   function clearTimers() {
     if (autoAdvanceTimer) {
       clearTimeout(autoAdvanceTimer);
       autoAdvanceTimer = null;
     }
+  }
+
+  function setMicMeter(visible, pct = 0) {
+    const wrap = $('oral-mic-meter');
+    const fill = $('oral-mic-meter-fill');
+    if (!wrap || !fill) return;
+    wrap.classList.toggle('hidden', !visible);
+    fill.style.width = `${pct}%`;
   }
 
   async function populateVoicePicker() {
@@ -190,9 +202,12 @@ export function createOralInterviewController({
   }
 
   function stopSession(returnToSetup = true) {
+    turnCounter += 1;
     clearTimers();
     stopSpeaking();
-    stopDictation();
+    stopDictation(false);
+    releasePersistentMic();
+    setMicMeter(false, 0);
     session = null;
     if (returnToSetup) {
       $('oral-active').classList.add('hidden');
@@ -228,10 +243,20 @@ export function createOralInterviewController({
       aborted: false
     };
 
+    const myTurn = ++turnCounter;
+
+    // Pre-acquire persistent mic stream right on the user's click & pre-warm local Whisper AI
+    // in parallel with the officer's spoken intro so Question 1..20 listen seamlessly!
+    if (isDictationSupported()) {
+      acquirePersistentMic().catch(() => {});
+      ensureWhisperPipeline().catch(() => {});
+    }
+
     $('oral-setup').classList.add('hidden');
     $('oral-summary').classList.add('hidden');
     $('oral-active').classList.remove('hidden');
     $('oral-blind-active-toggle').checked = settings.blindMode;
+    setMicMeter(false, 0);
 
     updateScoreHeader();
     $('oral-feedback-box').classList.add('hidden');
@@ -247,7 +272,7 @@ export function createOralInterviewController({
       rate: settings.rate
     });
 
-    if (!session || session.aborted) return;
+    if (!session || session.aborted || myTurn !== turnCounter) return;
     presentCurrentQuestion();
   }
 
@@ -272,8 +297,10 @@ export function createOralInterviewController({
 
   async function presentCurrentQuestion() {
     if (!session || session.aborted) return;
+    const myTurn = ++turnCounter;
     clearTimers();
-    stopDictation();
+    stopDictation(false);
+    setMicMeter(false, 0);
 
     const q = session.questions[session.index];
     session.answeredCurrent = false;
@@ -299,6 +326,7 @@ export function createOralInterviewController({
 
     const spokenPrompt = `Question ${session.index + 1}. ${q.question}`;
     setAvatarState('speaking', 'Officer is asking the question...');
+    $('btn-oral-mic').disabled = false;
     $('btn-oral-mic').classList.remove('recording');
     $('btn-oral-mic').textContent = '🎙️ Tap to Speak';
 
@@ -307,10 +335,12 @@ export function createOralInterviewController({
       rate: session.settings.rate
     });
 
-    // Brief cooldown so laptop speaker echo dies down before opening the mic
-    await waitMs(420);
+    if (!session || session.aborted || myTurn !== turnCounter || session.answeredCurrent) return;
 
-    if (!session || session.aborted || session.answeredCurrent) return;
+    // Brief cooldown so laptop speaker echo dies down before recording
+    await waitMs(380);
+
+    if (!session || session.aborted || myTurn !== turnCounter || session.answeredCurrent) return;
 
     if (session.settings.handsFree && isDictationSupported()) {
       beginListening();
@@ -327,49 +357,67 @@ export function createOralInterviewController({
     const q = session.questions[session.index];
     const isMulti = (q?.requiredCount || 1) > 1;
     const micBtn = $('btn-oral-mic');
+    const listenTurn = turnCounter;
 
     const started = startDictation({
       multiPart: isMulti,
-      silenceMs: isMulti ? 2200 : 1400,
-      maxRetriesOnNoSpeech: 1,
+      silenceMs: isMulti ? 2200 : 1450,
+      onLevel: (pct) => {
+        if (!session || listenTurn !== turnCounter) return;
+        setMicMeter(true, pct);
+      },
       onStateChange: (st, msg) => {
+        if (!session || listenTurn !== turnCounter) return;
         if (st === 'starting') {
           micBtn.disabled = true;
           micBtn.classList.remove('recording');
           micBtn.textContent = '⏳ Starting Mic...';
+          setMicMeter(true, 0);
           setAvatarState('idle', 'Opening microphone...');
-          $('oral-transcript-text').textContent = 'Opening microphone... wait a moment before speaking.';
+          $('oral-transcript-text').textContent = 'Opening microphone...';
         } else if (st === 'listening') {
           micBtn.disabled = false;
           micBtn.classList.add('recording');
           micBtn.textContent = '✓ Done Speaking';
+          setMicMeter(true, 0);
           setAvatarState('listening', msg || 'Listening — speak clearly now');
-          if ($('oral-transcript-text').textContent.includes('Opening microphone')) {
-            $('oral-transcript-text').textContent = '🔴 Microphone live — speak your answer now!';
-          }
+          $('oral-transcript-text').textContent = '🔴 Microphone live — speak your answer now!';
         } else if (st === 'hearing') {
-          setAvatarState('listening', 'Hearing your voice...');
+          micBtn.disabled = false;
+          micBtn.classList.add('recording');
+          micBtn.textContent = '✓ Done Speaking';
+          setAvatarState('listening', msg || 'Hearing your voice...');
+          $('oral-transcript-text').textContent = '🔊 Hearing your voice... (pause or tap Done Speaking when finished)';
+        } else if (st === 'transcribing') {
+          micBtn.disabled = true;
+          micBtn.classList.remove('recording');
+          micBtn.textContent = '🧠 Transcribing...';
+          setMicMeter(false, 0);
+          setAvatarState('idle', msg || 'Transcribing your answer...');
         } else if (st === 'idle') {
           micBtn.disabled = false;
           micBtn.classList.remove('recording');
           micBtn.textContent = '🎙️ Tap to Speak';
+          setMicMeter(false, 0);
           if (msg && session && !session.answeredCurrent) {
             setAvatarState('idle', msg);
+            $('oral-transcript-text').textContent = msg;
           }
         }
       },
       onTranscript: (text) => {
+        if (!session || listenTurn !== turnCounter) return;
         $('oral-transcript-text').textContent = text ? `“${text}”` : '🔴 Microphone live — speak now!';
-        if (text && !$('oral-fallback-input').disabled) {
+        if (text && !text.startsWith('🧠') && !$('oral-fallback-input').disabled) {
           $('oral-fallback-input').value = text;
         }
       },
       onFinal: (finalText, alternatives) => {
+        if (!session || listenTurn !== turnCounter || session.answeredCurrent) return;
         micBtn.disabled = false;
         micBtn.classList.remove('recording');
         micBtn.textContent = '🎙️ Tap to Speak';
-
-        if (!session || session.answeredCurrent) return;
+        setMicMeter(false, 0);
 
         if (isRepeatCommand(finalText)) {
           repeatCurrentQuestion();
@@ -379,18 +427,22 @@ export function createOralInterviewController({
         evaluateSpokenOrTypedAnswer(finalText, alternatives, false);
       },
       onError: (msg) => {
+        if (!session || listenTurn !== turnCounter) return;
         micBtn.disabled = false;
         micBtn.classList.remove('recording');
         micBtn.textContent = '🎙️ Tap to Speak';
+        setMicMeter(false, 0);
         setAvatarState('idle', msg);
         $('oral-transcript-text').textContent = msg;
       },
       onEnd: () => {
+        if (!session || listenTurn !== turnCounter) return;
         micBtn.disabled = false;
         micBtn.classList.remove('recording');
         micBtn.textContent = '🎙️ Tap to Speak';
-        if (session && !session.answeredCurrent) {
-          setAvatarState('idle', 'Tap the microphone to speak, or press Submit if your answer is below.');
+        setMicMeter(false, 0);
+        if (!session.answeredCurrent) {
+          setAvatarState('idle', 'Tap the microphone to speak, or type your answer below.');
         }
       }
     });
@@ -402,7 +454,9 @@ export function createOralInterviewController({
 
   async function repeatCurrentQuestion() {
     if (!session || session.aborted) return;
+    const myTurn = ++turnCounter;
     stopDictation(false);
+    setMicMeter(false, 0);
     const q = session.questions[session.index];
     setAvatarState('speaking', 'Repeating the question...');
     $('oral-transcript-text').textContent = 'Repeating question...';
@@ -410,8 +464,9 @@ export function createOralInterviewController({
       voiceURI: session.settings.voiceURI,
       rate: session.settings.rate
     });
-    await waitMs(420);
-    if (!session || session.aborted || session.answeredCurrent) return;
+    if (!session || session.aborted || myTurn !== turnCounter || session.answeredCurrent) return;
+    await waitMs(380);
+    if (!session || session.aborted || myTurn !== turnCounter || session.answeredCurrent) return;
     if (session.settings.handsFree && isDictationSupported()) {
       beginListening();
     } else {
@@ -421,7 +476,9 @@ export function createOralInterviewController({
 
   async function evaluateSpokenOrTypedAnswer(primaryText, alternatives = [], skipped = false) {
     if (!session || session.answeredCurrent) return;
-    stopDictation();
+    const myTurn = ++turnCounter;
+    stopDictation(false);
+    setMicMeter(false, 0);
     clearTimers();
 
     const q = session.questions[session.index];
@@ -515,13 +572,13 @@ export function createOralInterviewController({
       rate: session.settings.rate
     });
 
-    if (!session || session.aborted) return;
+    if (!session || session.aborted || myTurn !== turnCounter) return;
 
     // Auto-advance only on correct answers in hands-free mode (so user has time to review or override if misheard!)
     if (session.settings.handsFree && bestGrade.isCorrect) {
       setAvatarState('passed', isFinished ? 'Preparing your interview result...' : 'Moving to next question...');
       autoAdvanceTimer = setTimeout(() => {
-        advanceInterview();
+        if (myTurn === turnCounter) advanceInterview();
       }, 900);
     } else {
       setAvatarState('idle', isFinished ? 'Click "Hear Final Result" to finish.' : 'Review the official answer, override if misheard, or continue.');
@@ -595,6 +652,9 @@ export function createOralInterviewController({
 
   async function finishInterview() {
     if (!session) return;
+    turnCounter += 1;
+    releasePersistentMic();
+    setMicMeter(false, 0);
     const snapshot = session;
     const totalAsked = snapshot.results.length;
     const passed = snapshot.correct >= snapshot.fmt.passingScore;

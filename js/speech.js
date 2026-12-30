@@ -1,17 +1,16 @@
 /**
- * Unified Speech & Recognition Engine (v3):
+ * Unified Speech Synthesis & Voice Recognition Engine (v4):
  *
- * 1. Built-in Human Neural Voice Registry (DEFAULT: Officer Lessac via Piper Neural WASM,
- *    plus 12 more Piper Human Neural Voices & 11 Kokoro-82M Studio AI Voices!)
- *    - Works in EVERY modern browser (including Chromium/Electron webviews, Firefox, Chrome, Edge, Safari)
- *      without relying on robotic OS SAPI5 voices!
- *    - Uses HTML5 Audio with pitch-preserving playbackRate for slow/fast officer dictation
- *    - Automatically falls back to browser speechSynthesis only if user explicitly selects a
- *      `browser:...` voice or is offline without a cached neural model.
+ * 1. Human Neural Voice Registry (24 Piper & Kokoro-82M voices):
+ *    - Uses ONE persistent, reusable `HTMLAudioElement` (`sharedPlayer`) so Question 2..20
+ *      audio playback is NEVER blocked by browser autoplay policies after async timers.
+ *    - `stopSpeaking()` immediately resolves any in-flight `speakText()` promise so async
+ *      interview flows can NEVER hang or leak across turns.
  *
- * 2. Rock-Solid SpeechRecognition State Machine:
- *    - Safe stop -> post-audio cooldown -> start serialization
- *    - Live state callbacks ('starting' -> 'listening' -> 'hearing' -> 'idle')
+ * 2. Local Whisper AI Voice Recognition (Primary) + Browser SpeechRecognition (Fallback):
+ *    - Uses `js/whisperStt.js` (`onnx-community/whisper-tiny.en` + persistent `getUserMedia` mic)
+ *      by default so Question 1, Question 2, ..., Question 20 work 100% deterministically in
+ *      Chrome, Edge, Electron, Firefox, and Safari with a live microphone volume meter!
  */
 
 import {
@@ -22,7 +21,18 @@ import {
   preloadNeuralVoice,
   getCachedPiperVoiceIds,
   onNeuralVoiceStatus
-} from './neuralVoices.js?v=3';
+} from './neuralVoices.js?v=4';
+
+import {
+  isLocalWhisperSupported,
+  ensureWhisperPipeline,
+  acquirePersistentMic,
+  releasePersistentMic,
+  isWhisperRecording,
+  startWhisperCapture,
+  stopWhisperCapture,
+  onWhisperStatus
+} from './whisperStt.js?v=4';
 
 export {
   DEFAULT_NEURAL_VOICE_ID,
@@ -30,7 +40,11 @@ export {
   isNeuralVoiceId,
   preloadNeuralVoice,
   getCachedPiperVoiceIds,
-  onNeuralVoiceStatus
+  onNeuralVoiceStatus,
+  ensureWhisperPipeline,
+  acquirePersistentMic,
+  releasePersistentMic,
+  onWhisperStatus
 };
 
 let globalVoiceURI = DEFAULT_NEURAL_VOICE_ID;
@@ -39,7 +53,6 @@ let globalRate = 0.96;
 export function normalizeStoredVoiceURI(uri) {
   if (!uri) return DEFAULT_NEURAL_VOICE_ID;
   if (isNeuralVoiceId(uri) || uri.startsWith('browser:')) return uri;
-  // Legacy raw browser voiceURI from older localStorage
   return `browser:${uri}`;
 }
 
@@ -61,6 +74,7 @@ export function isSpeechSupported() {
 }
 
 export function isDictationSupported() {
+  if (isLocalWhisperSupported()) return true;
   return (
     typeof window !== 'undefined' &&
     ('SpeechRecognition' in window || 'webkitSpeechRecognition' in window)
@@ -88,22 +102,22 @@ export function getBrowserEnglishVoices() {
     .sort((a, b) => scoreBrowserVoice(b) - scoreBrowserVoice(a));
 }
 
-// ==================== Unified Audio / TTS Playback ====================
-let activeAudio = null;
+// ==================== Persistent HTMLAudioElement TTS Player ====================
+let sharedPlayer = null;
 let activeBlobUrl = null;
+let activeFinishFn = null;
 let activeSpeakId = 0;
 let lastTtsStopAt = 0;
 
-function cleanupActiveAudio() {
-  if (activeAudio) {
-    try {
-      activeAudio.pause();
-      activeAudio.removeAttribute('src');
-    } catch {
-      // ignore
-    }
-    activeAudio = null;
+function getSharedPlayer() {
+  if (!sharedPlayer && typeof Audio !== 'undefined') {
+    sharedPlayer = new Audio();
+    sharedPlayer.preload = 'auto';
   }
+  return sharedPlayer;
+}
+
+function revokeActiveBlobUrl() {
   if (activeBlobUrl) {
     try {
       URL.revokeObjectURL(activeBlobUrl);
@@ -116,10 +130,30 @@ function cleanupActiveAudio() {
 
 export function stopSpeaking() {
   activeSpeakId += 1;
-  if (activeAudio) {
+
+  // Immediately resolve any pending speakText() promise so callers never hang!
+  if (activeFinishFn) {
+    const fn = activeFinishFn;
+    activeFinishFn = null;
     lastTtsStopAt = Date.now();
-    cleanupActiveAudio();
+    fn(false);
   }
+
+  if (sharedPlayer) {
+    try {
+      sharedPlayer.onplay = null;
+      sharedPlayer.onended = null;
+      sharedPlayer.onerror = null;
+      if (!sharedPlayer.paused) {
+        lastTtsStopAt = Date.now();
+      }
+      sharedPlayer.pause();
+    } catch {
+      // ignore
+    }
+  }
+  revokeActiveBlobUrl();
+
   if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
     if (window.speechSynthesis.speaking || window.speechSynthesis.pending) {
       lastTtsStopAt = Date.now();
@@ -132,9 +166,6 @@ export function waitMs(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-/**
- * Fallback browser Web Speech API synthesis.
- */
 function speakViaBrowserTts(text, rawBrowserURI, rate, myId, opts) {
   return new Promise((resolve) => {
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
@@ -143,9 +174,24 @@ function speakViaBrowserTts(text, rawBrowserURI, rate, myId, opts) {
     }
     window.speechSynthesis.cancel();
 
+    let done = false;
+    let safety = null;
+
+    const finish = (ok) => {
+      if (done) return;
+      done = true;
+      if (safety) clearTimeout(safety);
+      if (activeFinishFn === finish) activeFinishFn = null;
+      lastTtsStopAt = Date.now();
+      opts.onEnd?.(ok);
+      resolve(ok);
+    };
+
+    activeFinishFn = finish;
+
     setTimeout(() => {
-      if (myId !== activeSpeakId) {
-        resolve(false);
+      if (myId !== activeSpeakId || done) {
+        finish(false);
         return;
       }
 
@@ -164,39 +210,20 @@ function speakViaBrowserTts(text, rawBrowserURI, rate, myId, opts) {
       }
       utter.rate = rate;
 
-      let done = false;
-      const finish = (ok) => {
-        if (done) return;
-        done = true;
-        lastTtsStopAt = Date.now();
-        opts.onEnd?.(ok);
-        resolve(ok);
-      };
-
-      const safety = setTimeout(
+      safety = setTimeout(
         () => finish(true),
         Math.max(4500, Math.min(28000, text.length * 120))
       );
 
       utter.onstart = () => opts.onStart?.();
-      utter.onend = () => {
-        clearTimeout(safety);
-        finish(true);
-      };
-      utter.onerror = () => {
-        clearTimeout(safety);
-        finish(false);
-      };
+      utter.onend = () => finish(true);
+      utter.onerror = () => finish(false);
 
       window.speechSynthesis.speak(utter);
     }, 50);
   });
 }
 
-/**
- * Play text aloud using the selected Human Neural Voice (or Browser Voice if chosen).
- * Resolves when playback completes or is stopped.
- */
 export async function speakText(text, opts = {}) {
   const clean = String(text || '').trim();
   if (!clean) return false;
@@ -207,47 +234,60 @@ export async function speakText(text, opts = {}) {
   const chosenVoice = normalizeStoredVoiceURI(opts.voiceURI || globalVoiceURI);
   const targetRate = typeof opts.rate === 'number' ? opts.rate : globalRate;
 
-  // Explicit browser voice selected
   if (chosenVoice.startsWith('browser:')) {
     const rawURI = chosenVoice.slice('browser:'.length);
     return speakViaBrowserTts(clean, rawURI, targetRate, myId, opts);
   }
 
-  // Neural Human Voice (Piper or Kokoro)!
   try {
     const wavBlob = await synthesizeNeuralSpeech(chosenVoice, clean);
     if (myId !== activeSpeakId) return false;
 
     return await new Promise((resolve) => {
-      cleanupActiveAudio();
+      const player = getSharedPlayer();
+      if (!player) {
+        resolve(false);
+        return;
+      }
+
+      revokeActiveBlobUrl();
       const url = URL.createObjectURL(wavBlob);
-      const audio = new Audio(url);
-      activeAudio = audio;
       activeBlobUrl = url;
 
-      // Natural neural cadence is ~1.0; map 0.96 -> 1.0, 0.72 -> 0.76, 0.85 -> 0.89, 1.1 -> 1.14
-      const playbackSpeed = Math.max(0.65, Math.min(1.4, targetRate / 0.96));
-      audio.playbackRate = playbackSpeed;
-      if ('preservesPitch' in audio) audio.preservesPitch = true;
-      if ('webkitPreservesPitch' in audio) audio.webkitPreservesPitch = true;
-
       let settled = false;
+      let safety = null;
+
       const finish = (ok) => {
         if (settled) return;
         settled = true;
+        if (safety) clearTimeout(safety);
+        if (activeFinishFn === finish) activeFinishFn = null;
         lastTtsStopAt = Date.now();
-        if (activeAudio === audio) {
-          cleanupActiveAudio();
-        }
+        player.onplay = null;
+        player.onended = null;
+        player.onerror = null;
+        revokeActiveBlobUrl();
         opts.onEnd?.(ok);
         resolve(ok);
       };
 
-      audio.onplay = () => opts.onStart?.();
-      audio.onended = () => finish(true);
-      audio.onerror = () => finish(false);
+      activeFinishFn = finish;
 
-      audio.play().catch(() => {
+      player.src = url;
+      const playbackSpeed = Math.max(0.65, Math.min(1.4, targetRate / 0.96));
+      player.playbackRate = playbackSpeed;
+      if ('preservesPitch' in player) player.preservesPitch = true;
+      if ('webkitPreservesPitch' in player) player.webkitPreservesPitch = true;
+
+      // Safety guard so playback can never stall forever
+      const estMs = Math.max(5000, Math.min(35000, clean.length * 130));
+      safety = setTimeout(() => finish(true), estMs);
+
+      player.onplay = () => opts.onStart?.();
+      player.onended = () => finish(true);
+      player.onerror = () => finish(false);
+
+      player.play().catch(() => {
         finish(false);
       });
     });
@@ -258,279 +298,117 @@ export async function speakText(text, opts = {}) {
   }
 }
 
-// ==================== SpeechRecognition State Machine ====================
-let currentRec = null;
-let recState = 'idle';
-let sessionToken = 0;
+// ==================== Unified Voice Recognition Entry Points ====================
+let fallbackRec = null;
 
 export function isListeningNow() {
-  return recState === 'starting' || recState === 'listening';
+  return isWhisperRecording() || fallbackRec !== null;
 }
 
 export function stopDictation(deliverCaptured = false) {
-  if (!currentRec) {
-    recState = 'idle';
-    return;
+  if (isWhisperRecording()) {
+    stopWhisperCapture(deliverCaptured);
   }
-  const handle = currentRec;
-  handle.deliverOnStop = deliverCaptured;
-  handle.cancelled = !deliverCaptured;
-
-  if (handle.silenceTimer) {
-    clearTimeout(handle.silenceTimer);
-    handle.silenceTimer = null;
-  }
-
-  recState = 'stopping';
-
-  try {
-    if (deliverCaptured) {
-      handle.rec.stop();
-    } else {
-      handle.rec.abort();
+  if (fallbackRec) {
+    const r = fallbackRec;
+    fallbackRec = null;
+    try {
+      if (deliverCaptured) r.stop();
+      else r.abort();
+    } catch {
+      // ignore
     }
-  } catch {
-    currentRec = null;
-    recState = 'idle';
   }
 }
 
 export function startDictation({
   multiPart = false,
-  silenceMs = 1500,
-  maxRetriesOnNoSpeech = 1,
+  silenceMs = 1450,
   onStateChange,
+  onLevel,
   onTranscript,
   onFinal,
   onStart,
   onEnd,
   onError
 }) {
-  if (!isDictationSupported()) {
-    onError?.(
-      'Voice recognition is not supported in this browser. Open CivicPath in Chrome, Edge, or Safari, or type your response below.'
-    );
+  stopSpeaking();
+
+  // Primary: 100% Local Whisper AI + Persistent getUserMedia Microphone!
+  if (isLocalWhisperSupported()) {
+    const targetSilence = multiPart ? Math.max(2200, silenceMs) : silenceMs;
+    setTimeout(async () => {
+      const sinceTts = Date.now() - lastTtsStopAt;
+      if (sinceTts < 220) {
+        await waitMs(220 - sinceTts);
+      }
+      onStart?.();
+      await startWhisperCapture({
+        silenceMs: targetSilence,
+        onStateChange,
+        onLevel,
+        onTranscript,
+        onFinal,
+        onEnd,
+        onError
+      });
+    }, 60);
+    return true;
+  }
+
+  // Fallback: Legacy Browser SpeechRecognition (only if MediaRecorder/WebAudio unavailable)
+  const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SpeechRec) {
+    onError?.('Microphone speech recognition is not supported in this browser.');
     return false;
   }
 
-  const myToken = ++sessionToken;
+  stopDictation(false);
+  const rec = new SpeechRec();
+  rec.lang = 'en-US';
+  rec.interimResults = true;
+  rec.continuous = false;
+  rec.maxAlternatives = 5;
+  fallbackRec = rec;
 
-  if (currentRec) {
-    stopDictation(false);
-  }
-  stopSpeaking();
+  let latest = '';
+  let delivered = false;
 
-  recState = 'starting';
-  onStateChange?.('starting', 'Opening microphone...');
-
-  const accumulatedFinal = [];
-  const accumulatedAlts = new Set();
-  let latestInterim = '';
-  let finalDelivered = false;
-  let retriesLeft = maxRetriesOnNoSpeech;
-
-  const getCombinedText = () =>
-    [...accumulatedFinal, latestInterim].filter(Boolean).join(' ').trim();
-
-  const deliverOnce = () => {
-    if (finalDelivered || myToken !== sessionToken) return;
-    const text = getCombinedText();
-    if (!text) return;
-    finalDelivered = true;
-    const alts = [...new Set([text, ...accumulatedAlts].filter(Boolean))];
-    onFinal?.(text, alts);
+  rec.onstart = () => {
+    onStateChange?.('listening', 'Listening — speak clearly now');
+    onStart?.();
+  };
+  rec.onresult = (e) => {
+    let txt = '';
+    for (let i = 0; i < e.results.length; i++) {
+      txt += (txt ? ' ' : '') + e.results[i][0].transcript.trim();
+    }
+    latest = txt.trim();
+    onTranscript?.(latest, { isFinal: false });
+  };
+  rec.onerror = (e) => {
+    fallbackRec = null;
+    if (e.error === 'aborted') return;
+    const msg = `Voice input error (${e.error}). Tap Speak to retry.`;
+    onStateChange?.('idle', msg);
+    onError?.(msg, e.error);
+  };
+  rec.onend = () => {
+    fallbackRec = null;
+    if (!delivered && latest) {
+      delivered = true;
+      onFinal?.(latest, [latest]);
+    }
+    onStateChange?.('idle', '');
+    onEnd?.();
   };
 
-  async function launchAttempt() {
-    if (myToken !== sessionToken) return;
-
-    const sinceTts = Date.now() - lastTtsStopAt;
-    if (sinceTts < 260) {
-      await waitMs(260 - sinceTts);
-    }
-    if (myToken !== sessionToken) return;
-
-    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
-    const rec = new SpeechRec();
-    rec.lang = 'en-US';
-    rec.interimResults = true;
-    rec.continuous = false;
-    rec.maxAlternatives = 5;
-
-    const handle = {
-      rec,
-      token: myToken,
-      cancelled: false,
-      deliverOnStop: false,
-      silenceTimer: null,
-      gotResultThisTurn: false,
-      retrying: false
-    };
-    currentRec = handle;
-
-    const scheduleChainFinish = () => {
-      if (handle.silenceTimer) clearTimeout(handle.silenceTimer);
-      handle.silenceTimer = setTimeout(() => {
-        if (myToken !== sessionToken || handle.cancelled) return;
-        deliverOnce();
-        if (currentRec === handle) {
-          currentRec = null;
-          recState = 'idle';
-        }
-        onStateChange?.('idle', '');
-        onEnd?.();
-      }, silenceMs);
-    };
-
-    rec.onstart = () => {
-      if (myToken !== sessionToken) return;
-      recState = 'listening';
-      onStateChange?.('listening', 'Listening — speak clearly now');
-      onStart?.();
-    };
-
-    rec.onspeechstart = () => {
-      if (myToken !== sessionToken) return;
-      onStateChange?.('hearing', 'Hearing your voice...');
-    };
-
-    rec.onresult = (event) => {
-      if (myToken !== sessionToken || handle.cancelled) return;
-      handle.gotResultThisTurn = true;
-
-      let turnFinal = '';
-      let turnInterim = '';
-
-      for (let i = event.resultIndex; i < event.results.length; i++) {
-        const res = event.results[i];
-        const top = (res[0]?.transcript || '').trim();
-        if (res.isFinal) {
-          if (top) turnFinal += (turnFinal ? ' ' : '') + top;
-          for (let a = 0; a < res.length; a++) {
-            const alt = (res[a]?.transcript || '').trim();
-            if (alt) {
-              const prefix = accumulatedFinal.join(' ').trim();
-              accumulatedAlts.add(prefix ? `${prefix} ${alt}` : alt);
-            }
-          }
-        } else if (top) {
-          turnInterim += (turnInterim ? ' ' : '') + top;
-        }
-      }
-
-      if (turnFinal) {
-        accumulatedFinal.push(turnFinal);
-        latestInterim = '';
-      } else {
-        latestInterim = turnInterim;
-      }
-
-      const full = getCombinedText();
-      onTranscript?.(full, { isFinal: Boolean(turnFinal && !turnInterim) });
-    };
-
-    rec.onerror = (event) => {
-      if (myToken !== sessionToken || handle.cancelled) return;
-      if (event.error === 'aborted') return;
-
-      if (event.error === 'no-speech' && accumulatedFinal.length === 0 && !latestInterim && retriesLeft > 0) {
-        retriesLeft -= 1;
-        handle.retrying = true;
-        return;
-      }
-
-      if (getCombinedText()) {
-        deliverOnce();
-        return;
-      }
-
-      const friendly =
-        event.error === 'not-allowed' || event.error === 'service-not-allowed'
-          ? 'Microphone permission was blocked. Click the lock/mic icon in your browser bar to allow access.'
-          : event.error === 'no-speech'
-            ? 'Didn’t catch any speech. Check your microphone and tap Speak to try again.'
-            : event.error === 'audio-capture'
-              ? 'No active microphone detected. Check your Windows/system mic input.'
-              : event.error === 'network'
-                ? 'Browser speech service had a brief network hiccup. Tap Speak to retry.'
-                : `Microphone hiccup (${event.error}). Tap Speak to retry.`;
-
-      onStateChange?.('idle', friendly);
-      onError?.(friendly, event.error);
-    };
-
-    rec.onend = () => {
-      if (handle.silenceTimer) {
-        clearTimeout(handle.silenceTimer);
-        handle.silenceTimer = null;
-      }
-
-      if (myToken !== sessionToken) {
-        if (currentRec === handle) {
-          currentRec = null;
-          recState = 'idle';
-        }
-        return;
-      }
-
-      if (handle.cancelled) {
-        if (currentRec === handle) {
-          currentRec = null;
-          recState = 'idle';
-        }
-        onStateChange?.('idle', '');
-        onEnd?.();
-        return;
-      }
-
-      if (handle.retrying) {
-        currentRec = null;
-        setTimeout(() => launchAttempt(), 180);
-        return;
-      }
-
-      if (handle.deliverOnStop) {
-        currentRec = null;
-        recState = 'idle';
-        if (getCombinedText()) deliverOnce();
-        onStateChange?.('idle', '');
-        onEnd?.();
-        return;
-      }
-
-      const combined = getCombinedText();
-      if (multiPart && combined && handle.gotResultThisTurn && accumulatedFinal.length < 3) {
-        onStateChange?.('listening', 'Keep going if you have more answers, or pause to submit...');
-        scheduleChainFinish();
-        setTimeout(() => {
-          if (myToken === sessionToken && !finalDelivered && !handle.cancelled) {
-            launchAttempt();
-          }
-        }, 120);
-        return;
-      }
-
-      currentRec = null;
-      recState = 'idle';
-      if (combined) {
-        deliverOnce();
-      }
-      onStateChange?.('idle', '');
-      onEnd?.();
-    };
-
-    try {
-      rec.start();
-    } catch {
-      if (currentRec === handle) {
-        currentRec = null;
-        recState = 'idle';
-      }
-      onStateChange?.('idle', 'Could not start the microphone. Tap Speak to try again.');
-      onError?.('Could not start the microphone. Please check browser permissions and try again.');
-    }
+  try {
+    rec.start();
+    return true;
+  } catch {
+    fallbackRec = null;
+    onError?.('Could not start speech recognition.');
+    return false;
   }
-
-  setTimeout(() => launchAttempt(), 120);
-  return true;
 }

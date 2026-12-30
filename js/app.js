@@ -23,7 +23,7 @@ import {
   resolveQuestion,
   buildMultipleChoiceOptions
 } from './questionResolver.js';
-import { gradeTypedAnswer } from './answerMatcher.js';
+import { gradeTypedAnswer } from './answerMatcher.js?v=4';
 import {
   speakText,
   stopSpeaking,
@@ -31,12 +31,14 @@ import {
   normalizeStoredVoiceURI,
   setGlobalVoicePrefs,
   onNeuralVoiceStatus,
+  onWhisperStatus,
+  releasePersistentMic,
   isDictationSupported,
   startDictation,
   stopDictation
-} from './speech.js?v=3';
-import { createOralInterviewController } from './oralInterview.js?v=3';
-import { createEnglishTestController } from './englishTest.js?v=3';
+} from './speech.js?v=4';
+import { createOralInterviewController } from './oralInterview.js?v=4';
+import { createEnglishTestController } from './englishTest.js?v=4';
 
 // ==================== App State ====================
 let appState = loadState();
@@ -135,7 +137,7 @@ async function init() {
   });
 
   let toastHideTimer = null;
-  onNeuralVoiceStatus((info) => {
+  const handleModelStatusToast = (info) => {
     const toast = $('voice-toast');
     const textEl = $('voice-toast-text');
     const trackEl = $('voice-toast-track');
@@ -148,7 +150,7 @@ async function init() {
     }
 
     toast.classList.remove('hidden');
-    textEl.textContent = info.message || 'Preparing human neural voice...';
+    textEl.textContent = info.message || 'Preparing local AI audio model...';
 
     if (info.state === 'downloading' || info.state === 'initializing') {
       trackEl.classList.remove('hidden');
@@ -160,7 +162,10 @@ async function init() {
         toast.classList.add('hidden');
       }, 2400);
     }
-  });
+  };
+
+  onNeuralVoiceStatus(handleModelStatusToast);
+  onWhisperStatus(handleModelStatusToast);
 
   oralController = createOralInterviewController({
     getAppState: () => appState,
@@ -483,7 +488,10 @@ async function handleAddressLookup(addressStr) {
 // ==================== Mode Switching ====================
 function setActiveMode(mode) {
   stopSpeaking();
-  stopDictation();
+  stopDictation(false);
+  if (activeMode === 'type' && mode !== 'type') {
+    releasePersistentMic();
+  }
   if (activeMode === 'oral' && mode !== 'oral') {
     oralController?.stopSession(true);
   }
@@ -1765,7 +1773,8 @@ function bindEvents() {
   });
 
   $('btn-quit-type').addEventListener('click', () => {
-    stopDictation();
+    stopDictation(false);
+    releasePersistentMic();
     typeSession = null;
     $('type-active').classList.add('hidden');
     $('type-setup').classList.remove('hidden');

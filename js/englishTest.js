@@ -21,8 +21,9 @@ import {
   speakText,
   stopSpeaking,
   startDictation,
-  stopDictation
-} from './speech.js?v=3';
+  stopDictation,
+  releasePersistentMic
+} from './speech.js?v=4';
 
 function escapeHtml(str) {
   return String(str ?? '')
@@ -360,28 +361,43 @@ export function createEnglishTestController({ onRecordStat }) {
     const sentence = readSession.sentences[readSession.index];
 
     const micBtn = $('btn-read-mic');
+    const setReadMeter = (vis, pct = 0) => {
+      const w = $('reading-mic-meter');
+      const f = $('reading-mic-meter-fill');
+      if (!w || !f) return;
+      w.classList.toggle('hidden', !vis);
+      f.style.width = `${pct}%`;
+    };
 
     startDictation({
       multiPart: false,
       silenceMs: 1600,
-      maxRetriesOnNoSpeech: 1,
+      onLevel: (pct) => setReadMeter(true, pct),
       onStateChange: (st, msg) => {
         if (st === 'starting') {
           micBtn.disabled = true;
           micBtn.classList.remove('recording');
           micBtn.textContent = '⏳ Starting Mic...';
-          $('reading-transcript-box').textContent = 'Opening microphone... wait a moment before reading.';
+          setReadMeter(true, 0);
+          $('reading-transcript-box').textContent = 'Opening microphone...';
         } else if (st === 'listening') {
           micBtn.disabled = false;
           micBtn.classList.add('recording');
           micBtn.textContent = '✓ Done Reading';
+          setReadMeter(true, 0);
           $('reading-transcript-box').textContent = '🔴 Microphone live — read the sentence on the tablet now!';
         } else if (st === 'hearing') {
-          $('reading-transcript-box').textContent = '🔊 Hearing your voice...';
+          $('reading-transcript-box').textContent = '🔊 Hearing your voice... (pause or tap Done Reading when finished)';
+        } else if (st === 'transcribing') {
+          micBtn.disabled = true;
+          micBtn.classList.remove('recording');
+          micBtn.textContent = '🧠 Transcribing...';
+          setReadMeter(false, 0);
         } else if (st === 'idle') {
           micBtn.disabled = false;
           micBtn.classList.remove('recording');
           micBtn.textContent = '🎙️ Read Aloud';
+          setReadMeter(false, 0);
           if (msg && readSession && !readSession.doneCurrent) {
             $('reading-transcript-box').textContent = msg;
           }
@@ -526,7 +542,9 @@ export function createEnglishTestController({ onRecordStat }) {
 
   function stopReading(returnToSetup = true) {
     stopSpeaking();
-    stopDictation();
+    stopDictation(false);
+    releasePersistentMic();
+    $('reading-mic-meter')?.classList.add('hidden');
     readSession = null;
     if (returnToSetup) {
       $('reading-active').classList.add('hidden');
