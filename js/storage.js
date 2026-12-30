@@ -13,6 +13,7 @@ const DEFAULT_STATE = {
   theme: 'light',
   autoSpeak: false,
   voiceURI: '',
+  voiceRegistryVersion: 2,
   speechRate: 0.96,
   location: null,
   // location shape:
@@ -58,6 +59,10 @@ export function loadState() {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return deepClone(DEFAULT_STATE);
     const parsed = JSON.parse(raw);
+    if (!parsed.voiceRegistryVersion || parsed.voiceRegistryVersion < 2) {
+      parsed.voiceURI = '';
+      parsed.voiceRegistryVersion = 2;
+    }
     return {
       ...deepClone(DEFAULT_STATE),
       ...parsed,

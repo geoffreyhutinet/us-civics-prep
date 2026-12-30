@@ -27,7 +27,10 @@ import { gradeTypedAnswer } from './answerMatcher.js';
 import {
   speakText,
   stopSpeaking,
+  DEFAULT_NEURAL_VOICE_ID,
+  normalizeStoredVoiceURI,
   setGlobalVoicePrefs,
+  onNeuralVoiceStatus,
   isDictationSupported,
   startDictation,
   stopDictation
@@ -127,8 +130,36 @@ function getFilteredQuestions() {
 async function init() {
   applyTheme();
   setGlobalVoicePrefs({
-    voiceURI: appState.voiceURI || '',
+    voiceURI: normalizeStoredVoiceURI(appState.voiceURI || DEFAULT_NEURAL_VOICE_ID),
     rate: appState.speechRate || 0.96
+  });
+
+  let toastHideTimer = null;
+  onNeuralVoiceStatus((info) => {
+    const toast = $('voice-toast');
+    const textEl = $('voice-toast-text');
+    const trackEl = $('voice-toast-track');
+    const fillEl = $('voice-toast-fill');
+    if (!toast || !textEl) return;
+
+    if (toastHideTimer) {
+      clearTimeout(toastHideTimer);
+      toastHideTimer = null;
+    }
+
+    toast.classList.remove('hidden');
+    textEl.textContent = info.message || 'Preparing human neural voice...';
+
+    if (info.state === 'downloading' || info.state === 'initializing') {
+      trackEl.classList.remove('hidden');
+      fillEl.style.width = `${info.percent ?? 50}%`;
+    } else if (info.state === 'ready') {
+      fillEl.style.width = '100%';
+      oralController?.populateVoicePicker?.();
+      toastHideTimer = setTimeout(() => {
+        toast.classList.add('hidden');
+      }, 2400);
+    }
   });
 
   oralController = createOralInterviewController({

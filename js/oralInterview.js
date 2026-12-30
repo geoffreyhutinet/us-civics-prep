@@ -14,9 +14,11 @@
 import {
   isSpeechSupported,
   isDictationSupported,
-  getEnglishVoices,
-  getVoiceQualityTag,
-  hasHighQualityVoice,
+  DEFAULT_NEURAL_VOICE_ID,
+  NEURAL_VOICE_REGISTRY,
+  getCachedPiperVoiceIds,
+  getBrowserEnglishVoices,
+  normalizeStoredVoiceURI,
   setGlobalVoicePrefs,
   speakText,
   stopSpeaking,
@@ -85,30 +87,53 @@ export function createOralInterviewController({
     }
   }
 
-  function populateVoicePicker() {
+  async function populateVoicePicker() {
     const sel = $('oral-voice-select');
     if (!sel) return;
     const state = getAppState();
-    const voices = getEnglishVoices();
-    const savedURI = state?.voiceURI || sel.value || '';
+    const savedURI = normalizeStoredVoiceURI(state?.voiceURI || sel.value || DEFAULT_NEURAL_VOICE_ID);
+    const cachedPiper = await getCachedPiperVoiceIds();
 
-    if (voices.length === 0) {
-      sel.innerHTML = '<option value="">Default Browser Voice</option>';
-      return;
-    }
+    const piperVoices = NEURAL_VOICE_REGISTRY.filter((v) => v.engine === 'piper');
+    const kokoroVoices = NEURAL_VOICE_REGISTRY.filter((v) => v.engine === 'kokoro');
+    const browserVoices = getBrowserEnglishVoices();
 
-    const bestLabel = `${voices[0].name} [${getVoiceQualityTag(voices[0])}]`;
-    sel.innerHTML =
-      `<option value="">Auto Best — ${escapeHtml(bestLabel)}</option>` +
-      voices
+    const piperGroup = `<optgroup label="⚡ Piper Human Neural Voices (Fast Local AI · Recommended)">
+      ${piperVoices
         .map((v) => {
-          const tag = getVoiceQualityTag(v);
-          return `<option value="${escapeHtml(v.voiceURI)}">[${tag}] ${escapeHtml(v.name)} (${escapeHtml(v.lang)})</option>`;
+          const cachedTag = cachedPiper.has(v.id) ? '✓ Ready' : `${v.sizeMB}MB once`;
+          return `<option value="${escapeHtml(v.id)}">${escapeHtml(v.name)} — ${escapeHtml(v.accent)} · ${escapeHtml(v.style)} [${cachedTag}]</option>`;
         })
-        .join('');
+        .join('')}
+    </optgroup>`;
+
+    const kokoroGroup = `<optgroup label="✨ Kokoro-82M Studio AI Voices (Ultra-Lifelike · 92MB Shared)">
+      ${kokoroVoices
+        .map(
+          (v) =>
+            `<option value="${escapeHtml(v.id)}">${escapeHtml(v.name)} — ${escapeHtml(v.accent)} · ${escapeHtml(v.style)}</option>`
+        )
+        .join('')}
+    </optgroup>`;
+
+    const browserGroup =
+      browserVoices.length > 0
+        ? `<optgroup label="🖥️ Browser / OS Built-in Voices (0MB Instant Fallback)">
+            ${browserVoices
+              .map(
+                (v) =>
+                  `<option value="${escapeHtml(`browser:${v.voiceURI}`)}">${escapeHtml(v.name)} (${escapeHtml(v.lang)})</option>`
+              )
+              .join('')}
+          </optgroup>`
+        : '';
+
+    sel.innerHTML = piperGroup + kokoroGroup + browserGroup;
 
     if (savedURI && [...sel.options].some((o) => o.value === savedURI)) {
       sel.value = savedURI;
+    } else {
+      sel.value = DEFAULT_NEURAL_VOICE_ID;
     }
 
     if (state?.speechRate && $('oral-rate-select')) {
@@ -122,11 +147,6 @@ export function createOralInterviewController({
       voiceURI: sel.value,
       rate: parseFloat($('oral-rate-select')?.value || '0.96')
     });
-
-    const tip = $('oral-voice-tip');
-    if (tip) {
-      tip.classList.toggle('hidden', hasHighQualityVoice());
-    }
   }
 
   function getVoiceSettings() {
@@ -717,9 +737,10 @@ export function createOralInterviewController({
     $('btn-oral-next').addEventListener('click', advanceInterview);
   }
 
-  return {
-    bindEvents,
-    renderSetup,
-    stopSession
-  };
+    return {
+      populateVoicePicker,
+      bindEvents,
+      renderSetup,
+      stopSession
+    };
 }

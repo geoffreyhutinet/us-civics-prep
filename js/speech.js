@@ -1,30 +1,63 @@
 /**
- * Browser Web Speech API helpers (v2):
+ * Unified Speech & Recognition Engine (v3):
  *
- * 1. Natural Voice Ranking:
- *    - Ranks true Neural / Online (Natural) / Premium / Enhanced voices FIRST
- *    - Ranks Google US English / Google English next
- *    - Demotes robotic legacy Windows SAPI voices (Microsoft David / Zira / Mark) to last resort
- *    - Persists preferred voiceURI & rate globally so every tab uses the best voice
+ * 1. Built-in Human Neural Voice Registry (DEFAULT: Officer Lessac via Piper Neural WASM,
+ *    plus 12 more Piper Human Neural Voices & 11 Kokoro-82M Studio AI Voices!)
+ *    - Works in EVERY modern browser (including Chromium/Electron webviews, Firefox, Chrome, Edge, Safari)
+ *      without relying on robotic OS SAPI5 voices!
+ *    - Uses HTML5 Audio with pitch-preserving playbackRate for slow/fast officer dictation
+ *    - Automatically falls back to browser speechSynthesis only if user explicitly selects a
+ *      `browser:...` voice or is offline without a cached neural model.
  *
  * 2. Rock-Solid SpeechRecognition State Machine:
- *    - Serializes stop -> start transitions (prevents Windows Chrome/Edge mic collision on click)
- *    - Waits briefly after speechSynthesis.cancel() so the OS audio session releases cleanly
- *    - Reports granular states: 'starting' -> 'listening' -> 'hearing' -> 'done'
- *    - Uses fast, reliable non-continuous recognition for single phrases/sentences, and chains
- *      cleanly for multi-answer questions without dropping words on Stop.
+ *    - Safe stop -> post-audio cooldown -> start serialization
+ *    - Live state callbacks ('starting' -> 'listening' -> 'hearing' -> 'idle')
  */
 
-let globalVoiceURI = '';
+import {
+  DEFAULT_NEURAL_VOICE_ID,
+  NEURAL_VOICE_REGISTRY,
+  isNeuralVoiceId,
+  synthesizeNeuralSpeech,
+  preloadNeuralVoice,
+  getCachedPiperVoiceIds,
+  onNeuralVoiceStatus
+} from './neuralVoices.js';
+
+export {
+  DEFAULT_NEURAL_VOICE_ID,
+  NEURAL_VOICE_REGISTRY,
+  isNeuralVoiceId,
+  preloadNeuralVoice,
+  getCachedPiperVoiceIds,
+  onNeuralVoiceStatus
+};
+
+let globalVoiceURI = DEFAULT_NEURAL_VOICE_ID;
 let globalRate = 0.96;
 
+export function normalizeStoredVoiceURI(uri) {
+  if (!uri) return DEFAULT_NEURAL_VOICE_ID;
+  if (isNeuralVoiceId(uri) || uri.startsWith('browser:')) return uri;
+  // Legacy raw browser voiceURI from older localStorage
+  return `browser:${uri}`;
+}
+
 export function setGlobalVoicePrefs({ voiceURI, rate } = {}) {
-  if (typeof voiceURI === 'string') globalVoiceURI = voiceURI;
-  if (typeof rate === 'number' && !Number.isNaN(rate)) globalRate = rate;
+  if (typeof voiceURI === 'string') {
+    globalVoiceURI = normalizeStoredVoiceURI(voiceURI);
+  }
+  if (typeof rate === 'number' && !Number.isNaN(rate)) {
+    globalRate = rate;
+  }
+}
+
+export function getGlobalVoicePrefs() {
+  return { voiceURI: globalVoiceURI, rate: globalRate };
 }
 
 export function isSpeechSupported() {
-  return typeof window !== 'undefined' && 'speechSynthesis' in window;
+  return typeof window !== 'undefined' && (typeof Audio !== 'undefined' || 'speechSynthesis' in window);
 }
 
 export function isDictationSupported() {
@@ -34,88 +67,60 @@ export function isDictationSupported() {
   );
 }
 
-/**
- * Score an English voice by human-likeness (higher = more natural).
- */
-function scoreVoice(v) {
+function scoreBrowserVoice(v) {
   const name = v.name || '';
   const lang = (v.lang || '').toLowerCase();
-  const isUS = /^en[-_]us/.test(lang);
-  const isEn = /^en/.test(lang);
-  if (!isEn) return -100;
-
-  let score = isUS ? 20 : 10;
-
-  // Tier 1: True Neural / Natural / Premium / Enhanced voices (Edge Online Natural, macOS Premium/Enhanced, Siri)
-  if (/online\s*\(natural\)|natural|neural/i.test(name)) {
-    score += 100;
-    // Slight preference for the warmest conversational US neural voices
-    if (/\b(ava|andrew|aria|emma|brian|jenny|guy|steffan|christopher)\b/i.test(name)) {
-      score += 15;
-    }
-  } else if (/premium|enhanced|siri/i.test(name)) {
-    score += 90;
-  }
-  // Tier 2: Google Cloud voices in Chrome (warm & clear)
-  else if (/^google us english/i.test(name)) {
-    score += 75;
-  } else if (/^google uk english/i.test(name)) {
-    score += 62;
-  } else if (/google/i.test(name)) {
-    score += 55;
-  }
-  // Tier 3: Decent macOS/iOS built-in voices
-  else if (/\b(samantha|alex|allison|ava|karen|daniel|moira|tessa|serena)\b/i.test(name)) {
-    score += 40;
-  }
-  // Tier 4: Legacy robotic Windows SAPI voices — rank dead last!
-  else if (/microsoft\s+(david|zira|mark|george|hazel|susan|heera|ravi)/i.test(name)) {
-    score -= 30;
-  }
-
-  // Prefer remote/cloud voices slightly when tied (they are usually neural)
-  if (v.localService === false) score += 5;
-
+  if (!/^en/.test(lang)) return -100;
+  let score = /^en[-_]us/.test(lang) ? 20 : 10;
+  if (/online\s*\(natural\)|natural|neural/i.test(name)) score += 100;
+  else if (/premium|enhanced|siri/i.test(name)) score += 90;
+  else if (/^google us english/i.test(name)) score += 75;
+  else if (/google/i.test(name)) score += 55;
+  else if (/microsoft\s+(david|zira|mark)/i.test(name)) score -= 30;
   return score;
 }
 
-export function getVoiceQualityTag(v) {
-  const name = v?.name || '';
-  if (/online\s*\(natural\)|natural|neural/i.test(name)) return '★ Neural';
-  if (/premium|enhanced|siri/i.test(name)) return '★ Enhanced';
-  if (/google/i.test(name)) return '★ Clear';
-  if (/microsoft\s+(david|zira|mark)/i.test(name)) return 'Basic';
-  return 'Standard';
-}
-
-export function getEnglishVoices() {
-  if (!isSpeechSupported()) return [];
+export function getBrowserEnglishVoices() {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return [];
   const voices = window.speechSynthesis.getVoices() || [];
   return voices
     .filter((v) => /^en/i.test(v.lang || ''))
-    .sort((a, b) => scoreVoice(b) - scoreVoice(a));
+    .sort((a, b) => scoreBrowserVoice(b) - scoreBrowserVoice(a));
 }
 
-export function hasHighQualityVoice() {
-  const voices = getEnglishVoices();
-  return voices.length > 0 && scoreVoice(voices[0]) >= 65;
-}
-
-export function pickBestVoice(preferredURI = '') {
-  const voices = getEnglishVoices();
-  if (voices.length === 0) return null;
-  const targetURI = preferredURI || globalVoiceURI;
-  if (targetURI) {
-    const exact = voices.find((v) => v.voiceURI === targetURI);
-    if (exact) return exact;
-  }
-  return voices[0];
-}
-
+// ==================== Unified Audio / TTS Playback ====================
+let activeAudio = null;
+let activeBlobUrl = null;
+let activeSpeakId = 0;
 let lastTtsStopAt = 0;
 
+function cleanupActiveAudio() {
+  if (activeAudio) {
+    try {
+      activeAudio.pause();
+      activeAudio.removeAttribute('src');
+    } catch {
+      // ignore
+    }
+    activeAudio = null;
+  }
+  if (activeBlobUrl) {
+    try {
+      URL.revokeObjectURL(activeBlobUrl);
+    } catch {
+      // ignore
+    }
+    activeBlobUrl = null;
+  }
+}
+
 export function stopSpeaking() {
-  if (isSpeechSupported()) {
+  activeSpeakId += 1;
+  if (activeAudio) {
+    lastTtsStopAt = Date.now();
+    cleanupActiveAudio();
+  }
+  if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
     if (window.speechSynthesis.speaking || window.speechSynthesis.pending) {
       lastTtsStopAt = Date.now();
     }
@@ -128,41 +133,50 @@ export function waitMs(ms) {
 }
 
 /**
- * Speak text aloud using the highest-quality human voice available.
+ * Fallback browser Web Speech API synthesis.
  */
-export function speakText(text, opts = {}) {
+function speakViaBrowserTts(text, rawBrowserURI, rate, myId, opts) {
   return new Promise((resolve) => {
-    if (!isSpeechSupported() || !text) {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
       resolve(false);
       return;
     }
-
     window.speechSynthesis.cancel();
 
-    // Small pause after cancel() prevents Chrome from silently swallowing the new utterance
     setTimeout(() => {
+      if (myId !== activeSpeakId) {
+        resolve(false);
+        return;
+      }
+
       const utter = new SpeechSynthesisUtterance(text);
-      const chosen = pickBestVoice(opts.voiceURI);
+      const voices = getBrowserEnglishVoices();
+      const chosen =
+        (rawBrowserURI && voices.find((v) => v.voiceURI === rawBrowserURI)) ||
+        voices[0] ||
+        null;
+
       if (chosen) {
         utter.voice = chosen;
         utter.lang = chosen.lang || 'en-US';
       } else {
         utter.lang = 'en-US';
       }
-      utter.rate = typeof opts.rate === 'number' ? opts.rate : globalRate;
-      utter.pitch = 1.0;
+      utter.rate = rate;
 
       let done = false;
-      const finish = (completed) => {
+      const finish = (ok) => {
         if (done) return;
         done = true;
         lastTtsStopAt = Date.now();
-        opts.onEnd?.(completed);
-        resolve(completed);
+        opts.onEnd?.(ok);
+        resolve(ok);
       };
 
-      const estMs = Math.max(4500, Math.min(28000, text.length * 120));
-      const safety = setTimeout(() => finish(true), estMs);
+      const safety = setTimeout(
+        () => finish(true),
+        Math.max(4500, Math.min(28000, text.length * 120))
+      );
 
       utter.onstart = () => opts.onStart?.();
       utter.onend = () => {
@@ -175,24 +189,84 @@ export function speakText(text, opts = {}) {
       };
 
       window.speechSynthesis.speak(utter);
-    }, 60);
+    }, 50);
   });
+}
+
+/**
+ * Play text aloud using the selected Human Neural Voice (or Browser Voice if chosen).
+ * Resolves when playback completes or is stopped.
+ */
+export async function speakText(text, opts = {}) {
+  const clean = String(text || '').trim();
+  if (!clean) return false;
+
+  stopSpeaking();
+  const myId = activeSpeakId;
+
+  const chosenVoice = normalizeStoredVoiceURI(opts.voiceURI || globalVoiceURI);
+  const targetRate = typeof opts.rate === 'number' ? opts.rate : globalRate;
+
+  // Explicit browser voice selected
+  if (chosenVoice.startsWith('browser:')) {
+    const rawURI = chosenVoice.slice('browser:'.length);
+    return speakViaBrowserTts(clean, rawURI, targetRate, myId, opts);
+  }
+
+  // Neural Human Voice (Piper or Kokoro)!
+  try {
+    const wavBlob = await synthesizeNeuralSpeech(chosenVoice, clean);
+    if (myId !== activeSpeakId) return false;
+
+    return await new Promise((resolve) => {
+      cleanupActiveAudio();
+      const url = URL.createObjectURL(wavBlob);
+      const audio = new Audio(url);
+      activeAudio = audio;
+      activeBlobUrl = url;
+
+      // Natural neural cadence is ~1.0; map 0.96 -> 1.0, 0.72 -> 0.76, 0.85 -> 0.89, 1.1 -> 1.14
+      const playbackSpeed = Math.max(0.65, Math.min(1.4, targetRate / 0.96));
+      audio.playbackRate = playbackSpeed;
+      if ('preservesPitch' in audio) audio.preservesPitch = true;
+      if ('webkitPreservesPitch' in audio) audio.webkitPreservesPitch = true;
+
+      let settled = false;
+      const finish = (ok) => {
+        if (settled) return;
+        settled = true;
+        lastTtsStopAt = Date.now();
+        if (activeAudio === audio) {
+          cleanupActiveAudio();
+        }
+        opts.onEnd?.(ok);
+        resolve(ok);
+      };
+
+      audio.onplay = () => opts.onStart?.();
+      audio.onended = () => finish(true);
+      audio.onerror = () => finish(false);
+
+      audio.play().catch(() => {
+        finish(false);
+      });
+    });
+  } catch (err) {
+    console.warn('[CivicPath Neural TTS fallback]', err);
+    if (myId !== activeSpeakId) return false;
+    return speakViaBrowserTts(clean, '', targetRate, myId, opts);
+  }
 }
 
 // ==================== SpeechRecognition State Machine ====================
 let currentRec = null;
-let recState = 'idle'; // 'idle' | 'starting' | 'listening' | 'stopping'
+let recState = 'idle';
 let sessionToken = 0;
 
 export function isListeningNow() {
   return recState === 'starting' || recState === 'listening';
 }
 
-/**
- * Stop active dictation.
- * - deliverCaptured=false: abort cleanly without firing onFinal
- * - deliverCaptured=true: stop gracefully so whatever was captured is delivered via onFinal
- */
 export function stopDictation(deliverCaptured = false) {
   if (!currentRec) {
     recState = 'idle';
@@ -221,16 +295,6 @@ export function stopDictation(deliverCaptured = false) {
   }
 }
 
-/**
- * Start reliable microphone dictation.
- *
- * Key reliability improvements:
- * - Waits for any previous recognition teardown AND post-TTS audio release before calling rec.start()
- * - Immediately fires onStateChange('starting') so the UI disables double-clicks
- * - Fires onStateChange('listening') when mic opens, and onStateChange('hearing') when voice is detected
- * - Uses single-turn recognition (`continuous = false`) by default (fast, accurate on Windows Chrome/Edge/Safari),
- *   and for multi-part answers (`multiPart = true`) chains cleanly across brief pauses!
- */
 export function startDictation({
   multiPart = false,
   silenceMs = 1500,
@@ -251,7 +315,6 @@ export function startDictation({
 
   const myToken = ++sessionToken;
 
-  // Abort any in-flight recognition cleanly first
   if (currentRec) {
     stopDictation(false);
   }
@@ -281,10 +344,9 @@ export function startDictation({
   async function launchAttempt() {
     if (myToken !== sessionToken) return;
 
-    // Ensure OS audio output from TTS has released (prevents dropped first syllables on Windows)
     const sinceTts = Date.now() - lastTtsStopAt;
-    if (sinceTts < 240) {
-      await waitMs(240 - sinceTts);
+    if (sinceTts < 260) {
+      await waitMs(260 - sinceTts);
     }
     if (myToken !== sessionToken) return;
 
@@ -292,7 +354,7 @@ export function startDictation({
     const rec = new SpeechRec();
     rec.lang = 'en-US';
     rec.interimResults = true;
-    rec.continuous = false; // Much faster & more reliable across Windows Chrome/Edge & Safari!
+    rec.continuous = false;
     rec.maxAlternatives = 5;
 
     const handle = {
@@ -371,14 +433,12 @@ export function startDictation({
       if (myToken !== sessionToken || handle.cancelled) return;
       if (event.error === 'aborted') return;
 
-      // Silent retry once if browser fired no-speech before user started talking
       if (event.error === 'no-speech' && accumulatedFinal.length === 0 && !latestInterim && retriesLeft > 0) {
         retriesLeft -= 1;
         handle.retrying = true;
         return;
       }
 
-      // If we already captured words before a trailing no-speech, deliver them!
       if (getCombinedText()) {
         deliverOnce();
         return;
@@ -423,14 +483,12 @@ export function startDictation({
         return;
       }
 
-      // Auto-retry once on initial no-speech
       if (handle.retrying) {
         currentRec = null;
         setTimeout(() => launchAttempt(), 180);
         return;
       }
 
-      // If user clicked "Done Speaking", deliver immediately!
       if (handle.deliverOnStop) {
         currentRec = null;
         recState = 'idle';
@@ -440,13 +498,10 @@ export function startDictation({
         return;
       }
 
-      // For multi-part answers ("Name two / three / five..."), keep listening briefly
-      // if we only got 1 short chunk and haven't timed out yet!
       const combined = getCombinedText();
       if (multiPart && combined && handle.gotResultThisTurn && accumulatedFinal.length < 3) {
         onStateChange?.('listening', 'Keep going if you have more answers, or pause to submit...');
         scheduleChainFinish();
-        // Start a follow-up listen turn in case user pauses between items
         setTimeout(() => {
           if (myToken === sessionToken && !finalDelivered && !handle.cancelled) {
             launchAttempt();
@@ -455,7 +510,6 @@ export function startDictation({
         return;
       }
 
-      // Standard single-utterance completion: deliver immediately!
       currentRec = null;
       recState = 'idle';
       if (combined) {
@@ -477,7 +531,6 @@ export function startDictation({
     }
   }
 
-  // Wait 120ms if we just aborted an older recognition so the browser releases the mic cleanly
   setTimeout(() => launchAttempt(), 120);
   return true;
 }
