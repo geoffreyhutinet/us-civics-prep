@@ -34,9 +34,9 @@ import {
   isDictationSupported,
   startDictation,
   stopDictation
-} from './speech.js';
-import { createOralInterviewController } from './oralInterview.js';
-import { createEnglishTestController } from './englishTest.js';
+} from './speech.js?v=3';
+import { createOralInterviewController } from './oralInterview.js?v=3';
+import { createEnglishTestController } from './englishTest.js?v=3';
 
 // ==================== App State ====================
 let appState = loadState();

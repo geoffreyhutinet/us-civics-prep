@@ -25,8 +25,8 @@ import {
   startDictation,
   stopDictation,
   waitMs
-} from './speech.js';
-import { gradeTypedAnswer } from './answerMatcher.js';
+} from './speech.js?v=3';
+import { gradeTypedAnswer } from './answerMatcher.js?v=3';
 
 function escapeHtml(str) {
   return String(str ?? '')

@@ -22,7 +22,7 @@ import {
   stopSpeaking,
   startDictation,
   stopDictation
-} from './speech.js';
+} from './speech.js?v=3';
 
 function escapeHtml(str) {
   return String(str ?? '')

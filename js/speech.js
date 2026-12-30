@@ -22,7 +22,7 @@ import {
   preloadNeuralVoice,
   getCachedPiperVoiceIds,
   onNeuralVoiceStatus
-} from './neuralVoices.js';
+} from './neuralVoices.js?v=3';
 
 export {
   DEFAULT_NEURAL_VOICE_ID,
