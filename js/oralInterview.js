@@ -16,6 +16,9 @@ import {
   isDictationSupported,
   DEFAULT_NEURAL_VOICE_ID,
   NEURAL_VOICE_REGISTRY,
+  DEFAULT_STT_MODEL_ID,
+  STT_MODEL_REGISTRY,
+  setPreferredSttModel,
   getCachedPiperVoiceIds,
   getBrowserEnglishVoices,
   normalizeStoredVoiceURI,
@@ -28,8 +31,8 @@ import {
   releasePersistentMic,
   ensureWhisperPipeline,
   waitMs
-} from './speech.js?v=4';
-import { gradeTypedAnswer } from './answerMatcher.js?v=4';
+} from './speech.js?v=5';
+import { gradeTypedAnswer } from './answerMatcher.js?v=5';
 
 function escapeHtml(str) {
   return String(str ?? '')
@@ -159,6 +162,19 @@ export function createOralInterviewController({
       voiceURI: sel.value,
       rate: parseFloat($('oral-rate-select')?.value || '0.96')
     });
+
+    const sttSel = $('oral-stt-select');
+    if (sttSel) {
+      const savedStt = state?.sttModelId || DEFAULT_STT_MODEL_ID;
+      sttSel.innerHTML = STT_MODEL_REGISTRY.map(
+        (m) =>
+          `<option value="${escapeHtml(m.id)}">${escapeHtml(m.name)} [${escapeHtml(m.badge)}]</option>`
+      ).join('');
+      if ([...sttSel.options].some((o) => o.value === savedStt)) {
+        sttSel.value = savedStt;
+      }
+      setPreferredSttModel(sttSel.value);
+    }
   }
 
   function getVoiceSettings() {
@@ -361,7 +377,7 @@ export function createOralInterviewController({
 
     const started = startDictation({
       multiPart: isMulti,
-      silenceMs: isMulti ? 2200 : 1450,
+      silenceMs: isMulti ? 2700 : 1850,
       onLevel: (pct) => {
         if (!session || listenTurn !== turnCounter) return;
         setMicMeter(true, pct);
@@ -746,12 +762,18 @@ export function createOralInterviewController({
     const syncVoicePrefs = () => {
       const voiceURI = $('oral-voice-select')?.value || '';
       const rate = parseFloat($('oral-rate-select')?.value || '0.96');
+      const sttModelId = $('oral-stt-select')?.value || DEFAULT_STT_MODEL_ID;
       setGlobalVoicePrefs({ voiceURI, rate });
-      onSaveVoicePrefs?.({ voiceURI, rate });
+      setPreferredSttModel(sttModelId);
+      onSaveVoicePrefs?.({ voiceURI, rate, sttModelId });
     };
 
     $('oral-voice-select')?.addEventListener('change', syncVoicePrefs);
     $('oral-rate-select')?.addEventListener('change', syncVoicePrefs);
+    $('oral-stt-select')?.addEventListener('change', () => {
+      syncVoicePrefs();
+      ensureWhisperPipeline($('oral-stt-select').value).catch(() => {});
+    });
 
     $('btn-preview-voice')?.addEventListener('click', () => {
       syncVoicePrefs();

@@ -1,16 +1,23 @@
 /**
- * Smart, forgiving USCIS Civics answer grader for "Type Your Answer" and "Oral Interview" modes.
+ * Smart, Accent-Aware USCIS Civics Answer Grader ("Type Your Answer" & "Oral Interview").
+ *
+ * Per USCIS Policy Manual Vol. 12, Part E, Ch. 2:
+ * Naturalization applicants are NEVER penalized for foreign accents as long as the spoken
+ * response conveys an accepted official civics answer.
  *
  * Handles:
- * - Case, punctuation, smart quotes, accents, articles ("the", "a", "an")
- * - Conversational spoken lead-ins ("um", "uh", "I think it's", "my governor is", "the answer is", etc.)
- * - Middle initials in official names ("Sam T. Liccardo" accepts "Sam Liccardo", "Adam B. Schiff" accepts "Adam Schiff")
- * - Spoken numbers, years, and ordinals ("27" <-> "twenty-seven", "435" <-> "four thirty five",
- *   "1776" <-> "seventeen seventy six", "14th" <-> "fourteenth" <-> "14")
- * - Optional parentheticals in official USCIS answers: "(Thomas) Jefferson" accepts "Thomas Jefferson" OR "Jefferson"
- * - Multi-answer questions ("Name two...", "Name three...", "Name five...") by splitting user input
- *   and counting distinct official answers matched
- * - Spoken homophones & phonetic / Levenshtein typo tolerance
+ * - L2 non-native English accent phonology via `accentPhoneticKey()`:
+ *   - Dental fricative shifts (`th` -> `t`/`d`/`s`/`z`, e.g., "fader" -> "father", "tree" -> "three", "sout" -> "south")
+ *   - Labial shifts (`v`/`b`/`w` and `p`/`b`/`f`, e.g., "bote"/"boating" -> "vote", "gubernor" -> "governor", "facific" -> "pacific")
+ *   - Liquid shifts (`l` <-> `r`, e.g., "riberty" -> "liberty", "carifornia" -> "california", "rincoln" -> "lincoln")
+ *   - Palatal shifts (`j`/`y`/`ch`/`sh`, e.g., "yefferson" -> "jefferson", "yuly" -> "july", "shecks" -> "checks")
+ *   - Spanish/Portuguese prosthetic `es-` ("espeech" -> "speech", "estate" -> "state", "esupreme" -> "supreme")
+ *   - Final consonant-cluster drops ("presiden" -> "president", "governmen" -> "government", "amendmen" -> "amendment", "firs" -> "first")
+ *   - Vowel-shift neutralization on interior unstressed vowels
+ * - Common Whisper near-homophone rescues on accented civics vocabulary
+ *   ("specific ocean" -> "pacific ocean", "precedent"/"resident" -> "president",
+ *    "institution"/"constituent" -> "constitution", "build of rights" -> "bill of rights", etc.)
+ * - Conversational spoken lead-ins, middle initials, spoken years/numbers, and multi-answer questions.
  */
 
 const STOP_WORDS = new Set([
@@ -19,17 +26,22 @@ const STOP_WORDS = new Set([
   'because', 'there', 'they', 'we', 'you', 'from', 'with', 'about', 'my',
   'he', 'she', 'his', 'her', 'uh', 'um', 'uhm', 'er', 'well', 'so', 'like',
   'actually', 'probably', 'maybe', 'basically', 'think', 'believe', 'guess',
-  'answer', 'would', 'say', 'called', 'named', 'name', 'currently', 'now'
+  'answer', 'would', 'say', 'called', 'named', 'name', 'currently', 'now',
+  'de', 'da', 'ze' // common accented "the" transcriptions
 ]);
 
 const SPOKEN_LEADIN_REGEXES = [
-  /^(uh+|um+|uhm+|er+|well|so|okay|ok)\b[\s,]*/gi,
+  /^(uh+|um+|uhm+|er+|ah+|eh+|well|so|okay|ok|yes)\b[\s,]*/gi,
   /^(i think|i believe|i guess|i would say|let me see|let me think)\b[\s,]*/gi,
   /^(the answer is|it is|its|it was|that is|thats|that would be|they are|he is|she is|he was|she was)\b[\s,]*/gi,
   /^(my (states? )?(u\.?s\.? )?(senator|senators|representative|congressman|congresswoman|governor|capital) (is|are|would be))\b[\s,]*/gi,
   /^(the (u\.?s\.? )?(president|vice president|speaker|chief justice|governor|capital|supreme law|national anthem) (now |currently )?(is|was|would be))\b[\s,]*/gi
 ];
 
+/**
+ * High-frequency Whisper acoustic confusions when transcribing non-native L2 English accents
+ * on U.S. Civics vocabulary.
+ */
 const SPOKEN_PHRASE_EQUIV = [
   [/\bwwii\b|\bww2\b|\bworld war ii\b|\bworld war two\b|\bsecond world war\b/g, 'world war 2'],
   [/\bwwi\b|\bww1\b|\bworld war i\b|\bworld war one\b|\bfirst world war\b/g, 'world war 1'],
@@ -37,31 +49,50 @@ const SPOKEN_PHRASE_EQUIV = [
   [/\bmlk\b/g, 'martin luther king'],
   [/\bpotus\b/g, 'president'],
   [/\bscotus\b/g, 'supreme court'],
-  [/\b4th of july\b|\bfourth of july\b|\bjuly 4th\b|\bjuly fourth\b/g, 'july 4'],
-  [/\bapril 15th\b|\bapril fifteenth\b/g, 'april 15'],
-  [/\bseventeen seventy six\b/g, '1776'],
-  [/\bseventeen eighty seven\b/g, '1787'],
-  [/\beighteen oh three\b|\beighteen zero three\b|\beighteen hundred three\b/g, '1803'],
-  [/\beighteen twelve\b/g, '1812'],
-  [/\beighteen seventy\b/g, '1870'],
-  [/\bnineteen twenty nine\b/g, '1929'],
-  [/\bnineteen twenty\b/g, '1920'],
-  [/\bfour hundred and thirty five\b|\bfour hundred thirty five\b|\bfour thirty five\b/g, '435'],
+  [/\b4th of july\b|\bfourth of july\b|\bjuly 4th\b|\bjuly fourth\b|\bfors of july\b|\bfour of july\b/g, 'july 4'],
+  [/\bapril 15th\b|\bapril fifteenth\b|\bapril fifteen\b/g, 'april 15'],
+  [/\bseventeen seventy six\b|\b17 76\b/g, '1776'],
+  [/\bseventeen eighty seven\b|\b17 87\b/g, '1787'],
+  [/\beighteen oh three\b|\beighteen zero three\b|\beighteen hundred three\b|\b18 03\b/g, '1803'],
+  [/\beighteen twelve\b|\b18 12\b/g, '1812'],
+  [/\beighteen seventy\b|\b18 70\b/g, '1870'],
+  [/\bnineteen twenty nine\b|\b19 29\b/g, '1929'],
+  [/\bnineteen twenty\b|\b19 20\b/g, '1920'],
+  [/\bfour hundred and thirty five\b|\bfour hundred thirty five\b|\bfour thirty five\b|\b4 35\b/g, '435'],
   [/\bone hundred\b|\ba hundred\b/g, '100'],
   [/\btwo hundred\b/g, '200'],
-  [/\bsue\b|\bsoo\b/g, 'sioux'], // Common STT transcription for "Sioux" tribe
-  [/\be pluribus unum\b|\ba pluribus unum\b|\be pluribus\b/g, 'e pluribus unum'],
-  [/\bchecks in balances\b|\bcheck and balance\b/g, 'checks and balances'],
-  [/\bfreed the slave\b/g, 'freed the slaves'],
-  [/\bcommander-in-chief\b/g, 'commander in chief'],
-  [/\bright to bear arm\b|\bright to bare arms\b/g, 'right to bear arms'],
+  // Whisper L2 accent near-homophone rescues on U.S. Civics terms:
+  [/\bspecific ocean\b|\bfacific ocean\b|\bbasific ocean\b/g, 'pacific ocean'],
+  [/\batlanticotion\b|\batlantico\b/g, 'atlantic ocean'],
+  [/\bbuild of rights?\b|\bbill of write\b|\bbill of right\b|\bpill of rights?\b|\bville of rights?\b/g, 'bill of rights'],
+  [/\bsupreme cart\b|\bsupreme coat\b|\bsupreme cord\b|\bsupreme cold\b|\besupreme court\b/g, 'supreme court'],
+  [/\bchecks in balances?\b|\bcheck and balance\b|\bchecks and balance\b|\bshecks and balances?\b|\bjacks and balances?\b/g, 'checks and balances'],
+  [/\bseperation of powers?\b|\bseparation of power\b/g, 'separation of powers'],
+  [/\bfreed the slave\b|\bfree the slaves?\b|\bfreed slaves?\b/g, 'freed the slaves'],
+  [/\bcommander-in-chief\b|\bcommander and chief\b/g, 'commander in chief'],
+  [/\bright to bear arm\b|\bright to bare arms?\b|\bright to beer arms?\b/g, 'right to bear arms'],
+  [/\bfreedom of espeech\b|\bfreedom of pitch\b|\bfreedom of beach\b/g, 'freedom of speech'],
+  [/\bespeech\b/g, 'speech'],
+  [/\bstar bangle banner\b|\bstar spangle banner\b|\bstar spangled banners\b/g, 'star spangled banner'],
+  [/\be pluribus unum\b|\ba pluribus unum\b|\be pluribus\b|\bout of many won\b/g, 'out of many one'],
+  [/\bdeclaration of independent\b/g, 'declaration of independence'],
+  [/\bemancipation of proclamation\b/g, 'emancipation proclamation'],
+  [/\bfader of our country\b|\bfather of a country\b/g, 'father of our country'],
+  [/\bwe de people\b|\bwe da people\b|\bwith the people\b/g, 'we the people'],
+  [/\brule of low\b|\brole of law\b|\brules of law\b/g, 'rule of law'],
   [/\bfree market\b/g, 'free market economy'],
-  [/\bcapitalist\b/g, 'capitalism']
+  [/\bcapitalist\b/g, 'capitalism'],
+  [/\bsue\b|\bsoo\b/g, 'sioux'],
+  [/\bnavaho\b/g, 'navajo'],
+  [/\bporto rico\b/g, 'puerto rico'],
+  [/\bboating\b|\bbote\b/g, 'vote'],
+  [/\bbeto\b|\bbeetle bills?\b/g, 'veto']
 ];
 
 const NUMBER_WORDS = [
   ['twenty seven', '27'], ['twenty six', '26'], ['twenty five', '25'],
   ['twenty two', '22'], ['twenty one', '21'], ['thirty four', '34'],
+  ['tweny seven', '27'], ['tweny six', '26'], ['tweny five', '25'],
   ['twenty sixth', '26th'], ['twenty second', '22nd'], ['thirty fourth', '34th'],
   ['nineteenth', '19th'], ['sixteenth', '16th'], ['fifteenth', '15th'],
   ['fourteenth', '14th'], ['tenth', '10th'], ['fourth', '4th'],
@@ -69,15 +100,15 @@ const NUMBER_WORDS = [
   ['nineteen', '19'], ['eighteen', '18'], ['seventeen', '17'],
   ['sixteen', '16'], ['fifteen', '15'], ['fourteen', '14'],
   ['thirteen', '13'], ['twelve', '12'], ['eleven', '11'],
-  ['twenty', '20'], ['fifty', '50'], ['ten', '10'], ['nine', '9'],
-  ['eight', '8'], ['seven', '7'], ['six', '6'], ['five', '5'],
-  ['four', '4'], ['three', '3'], ['two', '2'], ['one', '1'], ['zero', '0']
+  ['twenty', '20'], ['tweny', '20'], ['fifty', '50'], ['ten', '10'],
+  ['nine', '9'], ['eight', '8'], ['seven', '7'], ['six', '6'],
+  ['five', '5'], ['four', '4'], ['three', '3'], ['tree', '3'],
+  ['two', '2'], ['one', '1'], ['won', '1'], ['zero', '0']
 ];
 
 export function stripSpokenLeadIns(str) {
   let s = String(str || '').trim();
   let prev = '';
-  // Repeat in case user combined fillers: "Um, I think my governor is Gavin Newsom"
   while (s !== prev) {
     prev = s;
     for (const rx of SPOKEN_LEADIN_REGEXES) {
@@ -91,7 +122,7 @@ export function normalizeText(str) {
   if (!str) return '';
   let s = String(str)
     .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '') // strip accents
+    .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
     .replace(/[’‘`]/g, "'")
     .replace(/[“”"]/g, '')
@@ -115,7 +146,7 @@ export function normalizeText(str) {
     s = s.replace(rx, digit);
   }
 
-  // Normalize ordinal amendment numbers: "14 amendment" <-> "14th amendment"
+  // Normalize ordinal amendment numbers ("14 amendment" <-> "14th amendment")
   s = s.replace(/\b(\d+)(st|nd|rd|th)\s+amendment\b/g, '$1 amendment');
 
   return s.replace(/\s+/g, ' ').trim();
@@ -146,64 +177,155 @@ function levenshtein(a, b) {
 }
 
 /**
- * Simple phonetic skeleton for matching slightly misheard proper names
- * (e.g. "Licardo" <-> "Liccardo", "Shiff" <-> "Schiff", "Newsome" <-> "Newsom", "Padia" <-> "Padilla").
+ * L2 Non-Native Accent Phonetic Skeleton.
+ * Normalizes the most common cross-linguistic pronunciation shifts in accented English
+ * (Spanish, Chinese, Vietnamese, Tagalog, Hindi, Arabic, Korean, French, Russian, Portuguese)
+ * while keeping distinct concepts well-separated.
  */
-function phoneticKey(word) {
-  return String(word || '')
-    .toLowerCase()
+export function accentPhoneticKey(word) {
+  let w = String(word || '').toLowerCase().trim();
+  if (!w || /^\d+$/.test(w)) return w;
+
+  // Spanish / Portuguese prosthetic 'e' before s+consonant ("estate" -> "state", "espeech" -> "speech")
+  w = w.replace(/^es(?=[ptkcmnl])/, 's');
+
+  // Silent English letter combinations
+  w = w
+    .replace(/^kn/, 'n')
+    .replace(/^wr/, 'r')
+    .replace(/^wh/, 'w')
+    .replace(/gh/g, '')
     .replace(/ph/g, 'f')
+    .replace(/tion\b|sion\b|cion\b/g, 'shn')
+    .replace(/ture\b/g, 'chr');
+
+  // Dental fricative 'th' -> 't' ("father"/"fader"/"fazer", "south"/"sout", "three"/"tree")
+  w = w.replace(/th/g, 't').replace(/dh/g, 't');
+
+  // Palatal & sibilant mergers ("checks"/"shecks", "chief"/"shief", "jefferson"/"yefferson")
+  w = w
     .replace(/sch/g, 'sh')
+    .replace(/ch/g, 'sh')
+    .replace(/^y(?=[aeiou])/, 'j')
+    .replace(/dg/g, 'j');
+
+  // Velar/sibilant 'c' & 'q'
+  w = w
     .replace(/ck/g, 'k')
-    .replace(/c(?=[ei])/g, 's')
+    .replace(/c(?=[eiy])/g, 's')
     .replace(/c/g, 'k')
     .replace(/qu/g, 'kw')
-    .replace(/ll/g, 'l')
-    .replace(/([a-z])\1+/g, '$1')
-    .replace(/e$/, '');
+    .replace(/x/g, 'ks')
+    .replace(/z/g, 's');
+
+  // Labial shifts ('v' <-> 'b' in Spanish/Hindi/Arabic, 'd' intervocalic)
+  w = w.replace(/v/g, 'b');
+
+  // Liquid merger ('l' <-> 'r' in East Asian L2 accents)
+  w = w.replace(/l/g, 'r');
+
+  // Collapse doubled consonants
+  w = w.replace(/([a-z])\1+/g, '$1');
+
+  // Trailing silent 'e' and commonly dropped L2 final consonant cluster stops (-nt -> -n, -st -> -s, -nd -> -n)
+  w = w
+    .replace(/e$/, '')
+    .replace(/s$/, '') // plural/singular tolerance
+    .replace(/([nrs])t$/, '$1')
+    .replace(/nd$/, 'n');
+
+  // Keep leading vowel if word starts with vowel, neutralize interior unstressed vowels
+  if (w.length >= 4) {
+    w = w[0] + w.slice(1).replace(/[aeiouy]+/g, 'a');
+  }
+
+  return w;
 }
 
-function tokenSimilar(t1, t2) {
-  if (t1 === t2) return true;
-  // Exact phonetic match for 4+ letter words
-  if (t1.length >= 4 && t2.length >= 4) {
-    const p1 = phoneticKey(t1);
-    const p2 = phoneticKey(t2);
-    if (p1 === p2) return true;
-    if (levenshtein(p1, p2) <= 1 && Math.min(p1.length, p2.length) >= 4) return true;
+/**
+ * Targeted Whisper confusion pairs where an accented word gets mapped to an existing English near-homophone.
+ */
+const ACCENT_WORD_CONFUSIONS = {
+  constitution: ['institution', 'constituent', 'prostitution', 'constitute', 'constitutional'],
+  president: ['precedent', 'resident', 'presidency', 'presidents', 'bresident', 'fresident'],
+  pacific: ['specific', 'facific', 'basific'],
+  atlantic: ['atlanta'],
+  congress: ['congrats', 'converse', 'progress'],
+  senate: ['senator', 'synod', 'send it'],
+  senators: ['senator', 'centers', 'centaurs'],
+  governor: ['government', 'gubernor', 'gobernor', 'governors'],
+  capital: ['capitol', 'capitals'],
+  freedom: ['free dom', 'free them'],
+  speech: ['peach', 'beach', 'pitch', 'speak'],
+  religion: ['religious', 'region', 'legion'],
+  assembly: ['assemble'],
+  amendment: ['amendments', 'amending', 'abandonment'],
+  amendments: ['amendment'],
+  independence: ['independent'],
+  republic: ['republican', 'public'],
+  democracy: ['democratic'],
+  capitalism: ['capitalist', 'capital'],
+  vetoes: ['veto', 'beetles', 'videos'],
+  veto: ['vetoes', 'video', 'beto'],
+  vote: ['boat', 'voting', 'votes', 'bought', 'both'],
+  taxes: ['tax', 'taxis', 'texas'],
+  lincoln: ['linking', 'linkin'],
+  washington: ['washing'],
+  jefferson: ['geofferson'],
+  eisenhower: ['isenhower', '아이젠하워'],
+  roosevelt: ['rosavelt', 'rosevelt'],
+  louisiana: ['luisiana'],
+  allegiance: ['legions', 'religion'],
+  terrorists: ['terrorist', 'tourists']
+};
 
-    // Prefix/stem check (e.g. "amendment" vs "amendments", "vote" vs "voting")
-    if (t1.startsWith(t2) || t2.startsWith(t1)) {
+export function tokenSimilar(t1, t2) {
+  if (!t1 || !t2) return false;
+  if (t1 === t2) return true;
+
+  if (
+    ACCENT_WORD_CONFUSIONS[t1]?.includes(t2) ||
+    ACCENT_WORD_CONFUSIONS[t2]?.includes(t1)
+  ) {
+    return true;
+  }
+
+  // Numeric tokens must match exactly
+  if (/^\d+$/.test(t1) || /^\d+$/.test(t2)) {
+    return t1 === t2;
+  }
+
+  if (t1.length >= 3 && t2.length >= 3) {
+    const p1 = accentPhoneticKey(t1);
+    const p2 = accentPhoneticKey(t2);
+    if (p1 === p2 && p1.length >= 2) return true;
+
+    if (Math.min(p1.length, p2.length) >= 4 && levenshtein(p1, p2) <= 1) {
+      return true;
+    }
+
+    // Prefix/stem check ("amendment" vs "amendments", "vote" vs "voting")
+    if (t1.length >= 4 && t2.length >= 4 && (t1.startsWith(t2) || t2.startsWith(t1))) {
       if (Math.abs(t1.length - t2.length) <= 3) return true;
     }
-    const maxDist = t1.length >= 7 || t2.length >= 7 ? 2 : 1;
-    if (levenshtein(t1, t2) <= maxDist) return true;
+
+    const maxLen = Math.max(t1.length, t2.length);
+    const maxDist = maxLen >= 8 ? 2 : maxLen >= 4 ? 1 : 0;
+    if (maxDist > 0 && levenshtein(t1, t2) <= maxDist) return true;
   }
   return false;
 }
 
-/**
- * Expand an official USCIS answer string into acceptable normalized variants:
- * - full text with parentheses removed: "(Thomas) Jefferson" -> "thomas jefferson"
- * - without parenthetical segments: "(Thomas) Jefferson" -> "jefferson"
- * - without middle initials: "Sam T. Liccardo" -> "sam liccardo", "Adam B. Schiff" -> "adam schiff"
- * - parenthetical content alone when it's an alternate name: "Twenty-seven (27)" -> "27"
- * - slash alternatives: "Antietam/Sharpsburg" -> "antietam", "sharpsburg"
- * - trailing "day" stripped for U.S. holidays: "Thanksgiving Day" -> "thanksgiving"
- */
 function expandOfficialVariants(officialAnswer) {
   const variants = new Set();
   const raw = String(officialAnswer || '');
 
-  // Full string (parentheses stripped, keeping inner words)
   variants.add(normalizeText(raw.replace(/[()]/g, ' ')));
 
-  // Without parenthetical clauses
   const withoutParens = raw.replace(/\([^)]*\)/g, ' ');
   const normNoParens = normalizeText(withoutParens);
   if (normNoParens) variants.add(normNoParens);
 
-  // Strip middle initials and suffixes like "Jr." so spoken names match naturally
   const withoutMiddle = raw
     .replace(/[()]/g, ' ')
     .replace(/\b[A-Z]\.\s+/g, ' ')
@@ -211,7 +333,6 @@ function expandOfficialVariants(officialAnswer) {
   const normNoMiddle = normalizeText(withoutMiddle);
   if (normNoMiddle) variants.add(normNoMiddle);
 
-  // Inside parentheses if standalone alias (e.g., "(27)", "(Emancipation Proclamation)", "(1929)")
   const parenMatches = [...raw.matchAll(/\(([^)]+)\)/g)];
   for (const m of parenMatches) {
     const inner = normalizeText(m[1]);
@@ -224,7 +345,6 @@ function expandOfficialVariants(officialAnswer) {
     }
   }
 
-  // Slash variants (e.g. Antietam/Sharpsburg)
   if (raw.includes('/')) {
     for (const part of raw.split('/')) {
       const p = normalizeText(part.replace(/[()]/g, ' '));
@@ -232,7 +352,6 @@ function expandOfficialVariants(officialAnswer) {
     }
   }
 
-  // Optional trailing "day" for U.S. holidays
   for (const v of [...variants]) {
     if (/\bday$/.test(v)) {
       const trimmed = v.replace(/\s+day$/, '').trim();
@@ -244,10 +363,6 @@ function expandOfficialVariants(officialAnswer) {
   return [...variants];
 }
 
-/**
- * Check if a single user chunk matches a single official answer.
- * Returns { matched: boolean, exact: boolean, score: number }
- */
 function matchSingleAnswer(userNorm, officialAnswer) {
   if (!userNorm) return { matched: false, exact: false, score: 0 };
 
@@ -259,36 +374,50 @@ function matchSingleAnswer(userNorm, officialAnswer) {
   for (const variant of variants) {
     if (!variant) continue;
 
-    // 1. Exact normalized match
     if (userNorm === variant) {
       return { matched: true, exact: true, score: 1 };
     }
 
     const varCore = getCoreTokens(variant);
 
-    // 2. Exact core token equality (ignoring "the", "a", "my", "is", etc.)
     if (userCore.join(' ') === varCore.join(' ') && varCore.length > 0) {
       return { matched: true, exact: true, score: 0.98 };
     }
 
-    // 3. Direct substring match inside a natural spoken sentence
-    // e.g. "The capital of California is Sacramento" contains "sacramento"
-    if (variant.length >= 4 && new RegExp(`\\b${variant.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`).test(userNorm)) {
+    if (
+      variant.length >= 4 &&
+      new RegExp(`\\b${variant.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`).test(userNorm)
+    ) {
       if (0.94 > best.score) best = { matched: true, exact: true, score: 0.94 };
       continue;
     }
 
-    // 4. Direct typo/phonetic match on whole short phrases
+    // Whole-phrase phonetic skeleton comparison (catches multi-word accented phrases split differently by STT)
+    if (variant.length >= 4 && !/^\d+$/.test(variant)) {
+      const pUser = accentPhoneticKey(userCore.join(''));
+      const pVar = accentPhoneticKey(varCore.join(''));
+      if (pUser && pVar && pVar.length >= 3) {
+        if (pUser === pVar) {
+          if (0.91 > best.score) best = { matched: true, exact: false, score: 0.91 };
+          continue;
+        }
+        const pRatio = 1 - levenshtein(pUser, pVar) / Math.max(pUser.length, pVar.length);
+        if (pRatio >= 0.8) {
+          if (pRatio > best.score) best = { matched: true, exact: false, score: pRatio };
+          continue;
+        }
+      }
+    }
+
     if (variant.length >= 4) {
       const dist = levenshtein(userNorm, variant);
       const ratio = 1 - dist / Math.max(userNorm.length, variant.length);
-      if (ratio >= 0.8) {
+      if (ratio >= 0.78) {
         if (ratio > best.score) best = { matched: true, exact: false, score: ratio };
         continue;
       }
     }
 
-    // 5. Token overlap check (for spoken sentences & multi-word civics concepts)
     if (varCore.length > 0 && userCore.length > 0) {
       let varCovered = 0;
       for (const vt of varCore) {
@@ -306,18 +435,19 @@ function matchSingleAnswer(userNorm, officialAnswer) {
       const recall = varCovered / varCore.length;
       const precision = userCovered / userCore.length;
 
-      // Short 1-2 token answers: accept full recall even inside a short spoken sentence (up to ~6 words)
       if (varCore.length <= 2) {
-        if (recall === 1 && (precision >= 0.34 || userCore.length <= 5)) {
+        if (recall === 1 && (precision >= 0.3 || userCore.length <= 6)) {
           const sc = 0.85 * recall + 0.15 * precision;
-          if (sc > best.score) best = { matched: true, exact: recall === 1 && precision === 1, score: sc };
+          if (sc > best.score) {
+            best = { matched: true, exact: recall === 1 && precision === 1, score: sc };
+          }
         }
       } else {
-        // Longer descriptive official answers (3+ core tokens):
-        // accept if >= 62% of official key concepts are present
-        if (recall >= 0.62 && precision >= 0.4) {
+        if (recall >= 0.6 && precision >= 0.36) {
           const sc = (recall + precision) / 2;
-          if (sc > best.score) best = { matched: true, exact: recall >= 0.9, score: sc };
+          if (sc > best.score) {
+            best = { matched: true, exact: recall >= 0.9, score: sc };
+          }
         }
       }
     }
@@ -326,10 +456,6 @@ function matchSingleAnswer(userNorm, officialAnswer) {
   return best;
 }
 
-/**
- * Split a multi-answer user response (e.g., "New York, Virginia, Georgia, Delaware and Maryland")
- * into individual candidate chunks.
- */
 function splitMultiInput(input) {
   return String(input || '')
     .split(/[\n,;]+|\band\b|\balso\b/gi)
@@ -337,9 +463,6 @@ function splitMultiInput(input) {
     .filter(Boolean);
 }
 
-/**
- * Grade a user's typed or spoken answer against a resolved USCIS question.
- */
 export function gradeTypedAnswer(userInput, resolvedQ) {
   const rawInput = (userInput || '').trim();
   const strippedInput = stripSpokenLeadIns(rawInput);
@@ -356,7 +479,6 @@ export function gradeTypedAnswer(userInput, resolvedQ) {
     };
   }
 
-  // Single-answer question
   if (required <= 1) {
     const candidatesToCheck = [
       normalizeText(strippedInput),
@@ -384,7 +506,7 @@ export function gradeTypedAnswer(userInput, resolvedQ) {
         requiredCount: 1,
         message: bestMatch.exact
           ? 'Correct! Matches an official USCIS answer.'
-          : 'Correct! (Minor wording or pronunciation variation accepted.)'
+          : 'Correct! (Accented pronunciation / wording variation accepted per USCIS guidelines.)'
       };
     }
 
@@ -394,11 +516,11 @@ export function gradeTypedAnswer(userInput, resolvedQ) {
       matchedAnswers: [],
       requiredCount: 1,
       message:
-        'Not quite an exact match — compare with the official USCIS answers below (you can retry voice or override if your phrasing matched).'
+        'Not quite a match — compare with the official USCIS answers below (you can retry voice or override if your phrasing matched).'
     };
   }
 
-  // Multi-answer question (Name two / three / five ...)
+  // Multi-answer question
   const chunks = splitMultiInput(strippedInput || rawInput);
   const matchedSet = new Set();
   const matchedDisplay = [];
@@ -429,9 +551,10 @@ export function gradeTypedAnswer(userInput, resolvedQ) {
     }
   }
 
-  // Fallback: scan full spoken string for distinct official answers when user didn't pause/add commas
+  // Fallback: token & substring scan across full spoken transcript when user didn't say "and"
   if (matchedDisplay.length < required) {
     const fullNorm = normalizeText(rawInput);
+    const fullTokens = getCoreTokens(fullNorm);
     for (const ans of accepted) {
       if (matchedSet.has(ans)) continue;
       const variants = expandOfficialVariants(ans);
@@ -439,6 +562,13 @@ export function gradeTypedAnswer(userInput, resolvedQ) {
         if (v.length >= 3 && fullNorm.includes(v)) {
           matchedSet.add(ans);
           matchedDisplay.push(ans);
+          break;
+        }
+        const vTokens = getCoreTokens(v);
+        if (vTokens.length === 1 && fullTokens.some((ft) => tokenSimilar(ft, vTokens[0]))) {
+          matchedSet.add(ans);
+          matchedDisplay.push(ans);
+          anyFuzzy = true;
           break;
         }
       }

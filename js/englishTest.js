@@ -23,7 +23,8 @@ import {
   startDictation,
   stopDictation,
   releasePersistentMic
-} from './speech.js?v=4';
+} from './speech.js?v=5';
+import { accentPhoneticKey, tokenSimilar } from './answerMatcher.js?v=5';
 
 function escapeHtml(str) {
   return String(str ?? '')
@@ -82,24 +83,34 @@ function normalizeWord(w) {
 }
 
 const READING_HOMOPHONES = {
-  right: ['write', 'wright', 'rights'],
-  one: ['won', '1'],
+  right: ['write', 'wright', 'rights', 'ride', 'light'],
+  one: ['won', '1', 'want'],
   for: ['four', '4'],
   to: ['too', 'two', '2'],
-  here: ['hear'],
-  there: ['their', 'theyre'],
-  capital: ['capitol'],
-  states: ['state'],
-  state: ['states'],
-  lives: ['live'],
-  lived: ['live'],
+  here: ['hear', 'her', 'hair'],
+  there: ['their', 'theyre', 'dare'],
+  the: ['de', 'da', 'ze', 'a'],
+  father: ['fader', 'fazer', 'farther'],
+  three: ['tree', 'free', '3'],
+  south: ['sout', 'souse'],
+  north: ['nort', 'norse'],
+  vote: ['boat', 'bote', 'boating', 'votes', 'bought'],
+  capital: ['capitol', 'capitals'],
+  states: ['state', 'estates', 'estate'],
+  state: ['states', 'estate', 'estates'],
+  lives: ['live', 'leaves', 'leafs'],
+  lived: ['live', 'leave'],
   elects: ['elect'],
-  meets: ['meet'],
-  senators: ['senator'],
+  meets: ['meet', 'meats'],
+  pay: ['bay', 'paid'],
+  taxes: ['tax', 'texas', 'taxis'],
+  senators: ['senator', 'centers'],
   citizens: ['citizen'],
   citizen: ['citizens'],
-  presidents: ['president'],
-  colors: ['color'],
+  presidents: ['president', 'precedents'],
+  president: ['presidents', 'precedent', 'resident'],
+  pacific: ['specific', 'facific'],
+  colors: ['color', 'callers'],
   us: ['united'],
   our: ['are', 'hour'],
   do: ['due', 'dew'],
@@ -129,6 +140,15 @@ function readingWordMatches(spokenWord, targetWord) {
   if (!spokenWord || !targetWord) return false;
   if (spokenWord === targetWord) return true;
   if (READING_HOMOPHONES[targetWord]?.includes(spokenWord)) return true;
+
+  // L2 non-native accent phonetic check (per USCIS Policy Manual: accents are never penalized!)
+  if (targetWord.length >= 3 && spokenWord.length >= 3) {
+    if (tokenSimilar(spokenWord, targetWord)) return true;
+    const pSpoken = accentPhoneticKey(spokenWord);
+    const pTarget = accentPhoneticKey(targetWord);
+    if (pSpoken && pTarget && pSpoken === pTarget) return true;
+  }
+
   if (spokenWord.length >= 5 && targetWord.length >= 5) {
     if (simpleEditDist(spokenWord, targetWord) <= 1) return true;
   }
@@ -371,7 +391,7 @@ export function createEnglishTestController({ onRecordStat }) {
 
     startDictation({
       multiPart: false,
-      silenceMs: 1600,
+      silenceMs: 1900,
       onLevel: (pct) => setReadMeter(true, pct),
       onStateChange: (st, msg) => {
         if (st === 'starting') {

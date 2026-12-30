@@ -1,22 +1,69 @@
 /**
- * Local In-Browser Whisper Speech Recognition + Persistent Microphone Manager.
+ * Local In-Browser Whisper Speech Recognition — Accent-Enhanced Edition (v5).
  *
- * Solves Chromium/Electron's notorious `webkitSpeechRecognition` multi-question failures by:
- * 1. Keeping ONE authorized `getUserMedia` microphone stream open across Question 1..20
- *    (zero repeated permission/device switches, zero user-gesture timeouts on Question 2+,
- *    cleanly released as soon as the interview or tab exits).
- * 2. Measuring real microphone RMS audio levels via Web Audio `AnalyserNode` for:
- *    - Live visual volume meter (0..100%) so the user sees proof their mic is working
- *    - Smart Voice Activity Detection (waits until speech starts, then auto-stops after
- *      a natural silence pause — or immediately when the user clicks "Done Speaking").
- * 3. Transcribing 100% locally in the browser using `onnx-community/whisper-tiny.en` (q8 WASM,
- *    ~40 MB cached once in browser CacheStorage) — no Google cloud socket, works identically
- *    on Question 1, Question 2, ..., Question 20 across Chrome, Edge, Electron, Firefox, and Safari.
+ * Specifically optimized for non-native / L2 English accents (USCIS naturalization applicants):
+ * 1. Uses MULTILINGUAL `onnx-community/whisper-base` by default (trained on 99 global language
+ *    accents, constrained strictly to `{ language: 'english', task: 'transcribe' }`), with
+ *    selectable `onnx-community/whisper-small` (Maximum Accent Accuracy) and
+ *    `distil-whisper/distil-small.en` (Distilled Large-v2).
+ * 2. Audio Pre-Processing before Whisper inference:
+ *    - Trims leading & trailing dead room silence (keeping 260ms natural padding) so Whisper
+ *      doesn't hallucinate on background fan/room hum
+ *    - Peak-normalizes speech amplitude to 0.90 so soft-spoken speakers and subtle accented
+ *      consonants remain crisp in the log-mel spectrogram.
+ * 3. Unhurried, L2-friendly Voice Activity Detection (1850ms single-answer pause, 2700ms
+ *    multi-answer pause, 14s initial thinking window) + persistent `getUserMedia` mic stream.
  */
 
 const TRANSFORMERS_ESM =
   'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.5.1/dist/transformers.min.js';
-const WHISPER_MODEL_ID = 'onnx-community/whisper-tiny.en';
+
+export const DEFAULT_STT_MODEL_ID = 'onnx-community/whisper-base';
+
+export const STT_MODEL_REGISTRY = [
+  {
+    id: 'onnx-community/whisper-base',
+    name: 'Multilingual Whisper Base',
+    badge: 'Recommended · 77MB',
+    description: 'Trained on 99 global accents, locked to English output — fast & accent-friendly',
+    isMultilingual: true
+  },
+  {
+    id: 'distil-whisper/distil-small.en',
+    name: 'Distil-Whisper Small (Large-v2 Distilled)',
+    badge: 'High Detail · 172MB',
+    description: 'Distilled from Whisper Large-v2 for strong word recognition at fast speed',
+    isMultilingual: false
+  },
+  {
+    id: 'onnx-community/whisper-small',
+    name: 'Multilingual Whisper Small (Max Accent)',
+    badge: 'Max Accent Accuracy · 249MB',
+    description: '3x larger multilingual encoder for thick accents (slower ~1.5–2.5s transcription)',
+    isMultilingual: true
+  }
+];
+
+let selectedSttModelId = DEFAULT_STT_MODEL_ID;
+
+export function setPreferredSttModel(modelId) {
+  if (STT_MODEL_REGISTRY.some((m) => m.id === modelId)) {
+    selectedSttModelId = modelId;
+  } else {
+    selectedSttModelId = DEFAULT_STT_MODEL_ID;
+  }
+}
+
+export function getPreferredSttModel() {
+  return selectedSttModelId;
+}
+
+export function getSttModelMeta(modelId = selectedSttModelId) {
+  return (
+    STT_MODEL_REGISTRY.find((m) => m.id === modelId) ||
+    STT_MODEL_REGISTRY[0]
+  );
+}
 
 let statusCallback = null;
 export function onWhisperStatus(fn) {
@@ -36,64 +83,80 @@ export function isLocalWhisperSupported() {
   );
 }
 
-// ==================== Whisper Pipeline Singleton ====================
-let whisperPipelinePromise = null;
-let whisperReady = false;
+// ==================== Whisper Pipeline Manager ====================
+let loadedModelId = null;
+let loadedTranscriber = null;
+let loadingPromise = null;
+let loadingTargetId = null;
 
 export function isWhisperLoaded() {
-  return whisperReady;
+  return Boolean(loadedTranscriber && loadedModelId === selectedSttModelId);
 }
 
-export async function ensureWhisperPipeline() {
-  if (!whisperPipelinePromise) {
-    whisperPipelinePromise = (async () => {
-      emitWhisperStatus({
-        state: 'downloading',
-        percent: 5,
-        message: 'Loading local Whisper speech recognition (cached once in browser)...'
-      });
+export async function ensureWhisperPipeline(targetId = selectedSttModelId) {
+  const meta = getSttModelMeta(targetId);
 
-      const { pipeline, env } = await import(TRANSFORMERS_ESM);
-      env.allowLocalModels = false;
-      if (env.backends?.onnx?.wasm) {
-        env.backends.onnx.wasm.numThreads = self.crossOriginIsolated
-          ? Math.min(4, navigator.hardwareConcurrency || 1)
-          : 1;
-      }
+  if (loadedTranscriber && loadedModelId === meta.id) {
+    return { transcriber: loadedTranscriber, meta };
+  }
 
-      const transcriber = await pipeline(
-        'automatic-speech-recognition',
-        WHISPER_MODEL_ID,
-        {
-          dtype: 'q8',
-          device: 'wasm',
-          progress_callback: (info) => {
-            if (info?.status === 'progress' && typeof info.progress === 'number') {
-              const pct = Math.min(99, Math.round(info.progress));
-              emitWhisperStatus({
-                state: 'downloading',
-                percent: pct,
-                message: `Downloading local Whisper speech recognition (${pct}%) — cached once...`
-              });
-            }
+  if (loadingPromise && loadingTargetId === meta.id) {
+    return loadingPromise;
+  }
+
+  loadingTargetId = meta.id;
+  loadingPromise = (async () => {
+    emitWhisperStatus({
+      state: 'downloading',
+      percent: 5,
+      message: `Loading ${meta.name} accent recognizer (cached once in browser)...`
+    });
+
+    const { pipeline, env } = await import(TRANSFORMERS_ESM);
+    env.allowLocalModels = false;
+    if (env.backends?.onnx?.wasm) {
+      env.backends.onnx.wasm.numThreads = self.crossOriginIsolated
+        ? Math.min(4, navigator.hardwareConcurrency || 1)
+        : 1;
+    }
+
+    const transcriber = await pipeline(
+      'automatic-speech-recognition',
+      meta.id,
+      {
+        dtype: 'q8',
+        device: 'wasm',
+        progress_callback: (info) => {
+          if (info?.status === 'progress' && typeof info.progress === 'number') {
+            const pct = Math.min(99, Math.round(info.progress));
+            emitWhisperStatus({
+              state: 'downloading',
+              percent: pct,
+              message: `Downloading ${meta.name} (${pct}%) — saved locally for foreign-accent recognition...`
+            });
           }
         }
-      );
+      }
+    );
 
-      whisperReady = true;
-      emitWhisperStatus({
-        state: 'ready',
-        percent: 100,
-        message: '✓ Local Whisper voice recognition ready'
-      });
-      return transcriber;
-    })().catch((err) => {
-      whisperPipelinePromise = null;
-      whisperReady = false;
-      throw err;
+    loadedModelId = meta.id;
+    loadedTranscriber = transcriber;
+    loadingPromise = null;
+
+    emitWhisperStatus({
+      state: 'ready',
+      percent: 100,
+      message: `✓ ${meta.name} ready`
     });
-  }
-  return whisperPipelinePromise;
+
+    return { transcriber, meta };
+  })().catch((err) => {
+    loadingPromise = null;
+    loadingTargetId = null;
+    throw err;
+  });
+
+  return loadingPromise;
 }
 
 // ==================== Persistent Microphone & AudioContext ====================
@@ -108,11 +171,6 @@ function isStreamActive(stream) {
   return tracks.length > 0 && tracks.some((t) => t.readyState === 'live');
 }
 
-/**
- * Acquire (or reuse) the live microphone stream and Web Audio analyser.
- * Call during a user gesture (e.g., clicking "Begin Official Voice Interview" or "Tap to Speak")
- * so subsequent questions (Question 2..20) record instantaneously without gesture blocks!
- */
 export async function acquirePersistentMic() {
   if (isStreamActive(sharedMicStream) && sharedAudioCtx && sharedAnalyser) {
     if (sharedAudioCtx.state === 'suspended') {
@@ -163,9 +221,6 @@ export async function acquirePersistentMic() {
   return { stream, audioCtx, analyser };
 }
 
-/**
- * Release microphone hardware tracks cleanly (turns off browser mic indicator when exiting).
- */
 export function releasePersistentMic() {
   if (sharedSourceNode) {
     try {
@@ -196,7 +251,71 @@ export function releasePersistentMic() {
   }
 }
 
-// ==================== Audio Blob -> 16 kHz Mono Float32Array ====================
+// ==================== Signal Conditioning: Trim Silence & Normalize Gain ====================
+/**
+ * Trim dead leading/trailing room noise (preserving 260ms natural margin) and peak-normalize
+ * speech amplitude to 0.90 so soft-spoken or accented consonants are crystal clear to Whisper.
+ */
+function conditionSpeechPcm(pcm, sampleRate = 16000) {
+  if (!pcm || pcm.length === 0) return pcm;
+
+  const winSize = Math.floor(sampleRate * 0.02); // 20ms frame
+  const energyFloor = 0.008;
+  let firstActive = 0;
+  let lastActive = pcm.length - 1;
+
+  // Find start of speech energy
+  for (let i = 0; i < pcm.length - winSize; i += winSize) {
+    let sum = 0;
+    for (let j = 0; j < winSize; j++) {
+      const v = pcm[i + j];
+      sum += v * v;
+    }
+    if (Math.sqrt(sum / winSize) >= energyFloor) {
+      firstActive = i;
+      break;
+    }
+  }
+
+  // Find end of speech energy
+  for (let i = pcm.length - winSize; i >= firstActive; i -= winSize) {
+    let sum = 0;
+    for (let j = 0; j < winSize; j++) {
+      const v = pcm[i + j];
+      sum += v * v;
+    }
+    if (Math.sqrt(sum / winSize) >= energyFloor) {
+      lastActive = i + winSize;
+      break;
+    }
+  }
+
+  const padBefore = Math.floor(sampleRate * 0.26);
+  const padAfter = Math.floor(sampleRate * 0.32);
+  const startIdx = Math.max(0, firstActive - padBefore);
+  const endIdx = Math.min(pcm.length, lastActive + padAfter);
+  const sliced = pcm.subarray(startIdx, endIdx);
+
+  // Compute peak amplitude & normalize gently (cap max gain at 8x so room noise isn't over-amplified)
+  let peak = 0;
+  for (let i = 0; i < sliced.length; i++) {
+    const abs = Math.abs(sliced[i]);
+    if (abs > peak) peak = abs;
+  }
+
+  if (peak < 0.003) return sliced;
+  const gain = Math.min(8.0, 0.9 / peak);
+  if (Math.abs(gain - 1.0) < 0.05) return new Float32Array(sliced);
+
+  const normalized = new Float32Array(sliced.length);
+  for (let i = 0; i < sliced.length; i++) {
+    const v = sliced[i] * gain;
+    normalized[i] = v > 1 ? 1 : v < -1 ? -1 : v;
+  }
+  return normalized;
+}
+
+// ==================== Audio Blob -> Conditioned 16 kHz Mono Float32Array ====================
 async function decodeBlobTo16kMono(blob) {
   const arrayBuf = await blob.arrayBuffer();
   if (!arrayBuf || arrayBuf.byteLength < 64) {
@@ -215,6 +334,7 @@ async function decodeBlobTo16kMono(blob) {
     const targetRate = 16000;
     const frameCount = Math.max(1, Math.ceil(decoded.duration * targetRate));
 
+    let rawPcm;
     if (typeof OfflineAudioContext !== 'undefined') {
       const offline = new OfflineAudioContext(1, frameCount, targetRate);
       const src = offline.createBufferSource();
@@ -222,18 +342,18 @@ async function decodeBlobTo16kMono(blob) {
       src.connect(offline.destination);
       src.start(0);
       const rendered = await offline.startRendering();
-      return rendered.getChannelData(0);
+      rawPcm = rendered.getChannelData(0);
+    } else {
+      const ch0 = decoded.getChannelData(0);
+      const ratio = decoded.sampleRate / targetRate;
+      rawPcm = new Float32Array(frameCount);
+      for (let i = 0; i < frameCount; i++) {
+        const idx = Math.min(ch0.length - 1, Math.floor(i * ratio));
+        rawPcm[i] = ch0[idx];
+      }
     }
 
-    // Simple linear resample fallback
-    const ch0 = decoded.getChannelData(0);
-    const ratio = decoded.sampleRate / targetRate;
-    const out = new Float32Array(frameCount);
-    for (let i = 0; i < frameCount; i++) {
-      const idx = Math.min(ch0.length - 1, Math.floor(i * ratio));
-      out[i] = ch0[idx];
-    }
-    return out;
+    return conditionSpeechPcm(rawPcm, targetRate);
   } finally {
     if (closeAfter) {
       try {
@@ -247,8 +367,8 @@ async function decodeBlobTo16kMono(blob) {
 
 function cleanWhisperTranscript(raw) {
   return String(raw || '')
-    .replace(/\[[^\]]*\]/g, ' ') // strip [BLANK_AUDIO], [inaudible], [MUSIC]
-    .replace(/\([^)]*\)/g, ' ') // strip (silence), (sighs)
+    .replace(/\[[^\]]*\]/g, ' ')
+    .replace(/\([^)]*\)/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -294,14 +414,10 @@ export function stopWhisperCapture(deliverCaptured = false) {
   }
 }
 
-/**
- * Record user speech with real-time RMS level metering + smart silence auto-stop,
- * then transcribe locally with Whisper Tiny.en.
- */
 export async function startWhisperCapture({
-  silenceMs = 1450,
-  maxDurationMs = 18000,
-  initialWaitMs = 11000,
+  silenceMs = 1850,
+  maxDurationMs = 22000,
+  initialWaitMs = 14000,
   onStateChange,
   onLevel,
   onTranscript,
@@ -317,9 +433,8 @@ export async function startWhisperCapture({
 
   onStateChange?.('starting', 'Opening microphone...');
 
-  // Start warming Whisper in parallel with mic recording so model download overlaps with speaking!
-  const pipelinePromise = ensureWhisperPipeline();
-  pipelinePromise.catch(() => {}); // handled on await below
+  const pipelinePromise = ensureWhisperPipeline(selectedSttModelId);
+  pipelinePromise.catch(() => {});
 
   let mic;
   try {
@@ -406,8 +521,7 @@ export async function startWhisperCapture({
       return;
     }
 
-    // If user never spoke above noise floor and didn't force-submit
-    if (!heardVoice && !cap.deliverOnStop && peakRms < 0.012) {
+    if (!heardVoice && !cap.deliverOnStop && peakRms < 0.01) {
       const msg = 'No speech detected — speak a bit louder or closer to your mic, or tap Speak again.';
       onStateChange?.('idle', msg);
       onError?.(msg, 'no-speech');
@@ -427,11 +541,16 @@ export async function startWhisperCapture({
       return;
     }
 
-    onStateChange?.('transcribing', isWhisperLoaded() ? 'Transcribing your answer...' : 'Finishing one-time AI speech setup & transcribing...');
-    onTranscript?.('🧠 Transcribing your voice...', { isFinal: false });
+    onStateChange?.(
+      'transcribing',
+      isWhisperLoaded()
+        ? 'Transcribing your answer...'
+        : 'Finishing one-time accent model setup & transcribing...'
+    );
+    onTranscript?.('🧠 Understanding your speech...', { isFinal: false });
 
     try {
-      const [pcm16k, transcriber] = await Promise.all([
+      const [pcm16k, { transcriber, meta }] = await Promise.all([
         decodeBlobTo16kMono(recBlob),
         pipelinePromise
       ]);
@@ -442,11 +561,20 @@ export async function startWhisperCapture({
         return;
       }
 
-      const result = await transcriber(pcm16k, {
+      const genOptions = {
         chunk_length_s: 20,
         stride_length_s: 3,
         return_timestamps: false
-      });
+      };
+
+      // Constrain multilingual Whisper strictly to English transcription while leveraging
+      // its 99-language accent-trained acoustic encoder!
+      if (meta.isMultilingual) {
+        genOptions.language = 'english';
+        genOptions.task = 'transcribe';
+      }
+
+      const result = await transcriber(pcm16k, genOptions);
 
       if (myId !== captureIdCounter || cap.cancelled) {
         onStateChange?.('idle', '');
@@ -488,11 +616,11 @@ export async function startWhisperCapture({
     return false;
   }
 
-  onStateChange?.('listening', 'Listening — speak clearly now');
+  onStateChange?.('listening', 'Listening — take your time and speak clearly');
 
-  // Poll RMS audio level every 60ms for live volume bar & Voice Activity Detection
-  const SPEECH_RMS_THRESHOLD = 0.022;
-  const CONTINUE_RMS_THRESHOLD = 0.015;
+  // Sensitive thresholds so soft-spoken speakers trigger reliably
+  const SPEECH_RMS_THRESHOLD = 0.018;
+  const CONTINUE_RMS_THRESHOLD = 0.012;
 
   meterInterval = setInterval(() => {
     if (myId !== captureIdCounter || cap.cancelled || !mic.analyser) {
@@ -509,21 +637,19 @@ export async function startWhisperCapture({
     const rms = Math.sqrt(sumSq / timeDomainBuf.length);
     if (rms > peakRms) peakRms = rms;
 
-    // Smooth 0..100 visual meter level
-    const visualPct = Math.min(100, Math.round(Math.pow(Math.min(1, rms * 8), 0.7) * 100));
+    const visualPct = Math.min(100, Math.round(Math.pow(Math.min(1, rms * 8.5), 0.7) * 100));
     onLevel?.(visualPct);
 
     const now = Date.now();
     if (!heardVoice && rms >= SPEECH_RMS_THRESHOLD) {
       heardVoice = true;
       lastVoiceAt = now;
-      onStateChange?.('hearing', 'Hearing your voice... (pause or tap Done when finished)');
+      onStateChange?.('hearing', 'Hearing your voice... (take your time; pause or tap Done when finished)');
     } else if (heardVoice && rms >= CONTINUE_RMS_THRESHOLD) {
       lastVoiceAt = now;
     }
 
-    // Auto-stop once user has spoken and then paused for `silenceMs`
-    if (heardVoice && now - lastVoiceAt >= silenceMs && now - startedAt >= 650) {
+    if (heardVoice && now - lastVoiceAt >= silenceMs && now - startedAt >= 800) {
       cap.deliverOnStop = true;
       cleanupTimers();
       if (recorder.state !== 'inactive') {
@@ -536,7 +662,6 @@ export async function startWhisperCapture({
       return;
     }
 
-    // Timeout if user hasn't started speaking after initialWaitMs (11s)
     if (!heardVoice && now - startedAt >= initialWaitMs) {
       cleanupTimers();
       if (recorder.state !== 'inactive') {
@@ -549,7 +674,6 @@ export async function startWhisperCapture({
     }
   }, 60);
 
-  // Hard cap on single recording length
   maxTimer = setTimeout(() => {
     if (myId === captureIdCounter && !cap.cancelled && recorder.state !== 'inactive') {
       cap.deliverOnStop = true;

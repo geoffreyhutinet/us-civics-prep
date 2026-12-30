@@ -15,6 +15,7 @@ const DEFAULT_STATE = {
   voiceURI: '',
   voiceRegistryVersion: 2,
   speechRate: 0.96,
+  sttModelId: 'onnx-community/whisper-base',
   location: null,
   // location shape:
   // {

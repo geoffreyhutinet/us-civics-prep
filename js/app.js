@@ -23,22 +23,24 @@ import {
   resolveQuestion,
   buildMultipleChoiceOptions
 } from './questionResolver.js';
-import { gradeTypedAnswer } from './answerMatcher.js?v=4';
+import { gradeTypedAnswer } from './answerMatcher.js?v=5';
 import {
   speakText,
   stopSpeaking,
   DEFAULT_NEURAL_VOICE_ID,
+  DEFAULT_STT_MODEL_ID,
   normalizeStoredVoiceURI,
   setGlobalVoicePrefs,
+  setPreferredSttModel,
   onNeuralVoiceStatus,
   onWhisperStatus,
   releasePersistentMic,
   isDictationSupported,
   startDictation,
   stopDictation
-} from './speech.js?v=4';
-import { createOralInterviewController } from './oralInterview.js?v=4';
-import { createEnglishTestController } from './englishTest.js?v=4';
+} from './speech.js?v=5';
+import { createOralInterviewController } from './oralInterview.js?v=5';
+import { createEnglishTestController } from './englishTest.js?v=5';
 
 // ==================== App State ====================
 let appState = loadState();
@@ -135,6 +137,7 @@ async function init() {
     voiceURI: normalizeStoredVoiceURI(appState.voiceURI || DEFAULT_NEURAL_VOICE_ID),
     rate: appState.speechRate || 0.96
   });
+  setPreferredSttModel(appState.sttModelId || DEFAULT_STT_MODEL_ID);
 
   let toastHideTimer = null;
   const handleModelStatusToast = (info) => {
@@ -169,9 +172,10 @@ async function init() {
 
   oralController = createOralInterviewController({
     getAppState: () => appState,
-    onSaveVoicePrefs: ({ voiceURI, rate }) => {
+    onSaveVoicePrefs: ({ voiceURI, rate, sttModelId }) => {
       appState.voiceURI = voiceURI;
       appState.speechRate = rate;
+      if (sttModelId) appState.sttModelId = sttModelId;
       saveState(appState);
     },
     getBank: () => getCurrentBank(),

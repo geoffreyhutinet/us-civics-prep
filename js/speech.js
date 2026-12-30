@@ -21,9 +21,13 @@ import {
   preloadNeuralVoice,
   getCachedPiperVoiceIds,
   onNeuralVoiceStatus
-} from './neuralVoices.js?v=4';
+} from './neuralVoices.js?v=5';
 
 import {
+  DEFAULT_STT_MODEL_ID,
+  STT_MODEL_REGISTRY,
+  setPreferredSttModel,
+  getPreferredSttModel,
   isLocalWhisperSupported,
   ensureWhisperPipeline,
   acquirePersistentMic,
@@ -32,7 +36,7 @@ import {
   startWhisperCapture,
   stopWhisperCapture,
   onWhisperStatus
-} from './whisperStt.js?v=4';
+} from './whisperStt.js?v=5';
 
 export {
   DEFAULT_NEURAL_VOICE_ID,
@@ -41,6 +45,10 @@ export {
   preloadNeuralVoice,
   getCachedPiperVoiceIds,
   onNeuralVoiceStatus,
+  DEFAULT_STT_MODEL_ID,
+  STT_MODEL_REGISTRY,
+  setPreferredSttModel,
+  getPreferredSttModel,
   ensureWhisperPipeline,
   acquirePersistentMic,
   releasePersistentMic,
@@ -323,7 +331,7 @@ export function stopDictation(deliverCaptured = false) {
 
 export function startDictation({
   multiPart = false,
-  silenceMs = 1450,
+  silenceMs = 1850,
   onStateChange,
   onLevel,
   onTranscript,
@@ -334,9 +342,9 @@ export function startDictation({
 }) {
   stopSpeaking();
 
-  // Primary: 100% Local Whisper AI + Persistent getUserMedia Microphone!
+  // Primary: 100% Local Multilingual Whisper AI + Persistent getUserMedia Microphone!
   if (isLocalWhisperSupported()) {
-    const targetSilence = multiPart ? Math.max(2200, silenceMs) : silenceMs;
+    const targetSilence = multiPart ? Math.max(2700, silenceMs) : silenceMs;
     setTimeout(async () => {
       const sinceTts = Date.now() - lastTtsStopAt;
       if (sinceTts < 220) {
